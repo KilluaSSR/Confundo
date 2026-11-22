@@ -56,6 +56,7 @@ object FieldCatalog {
         // 身份标识
         FieldSpec(FieldKeys.DEVICE_ID, R.string.detail_item_device_id, FieldCategory.IDENTITY, FieldInputType.Text),
         FieldSpec(FieldKeys.ANDROID_ID, R.string.detail_item_android_id, FieldCategory.IDENTITY, FieldInputType.Text),
+        FieldSpec(FieldKeys.DEVICE_NAME, R.string.detail_item_device_name, FieldCategory.IDENTITY, FieldInputType.Text),
         FieldSpec(FieldKeys.SERIAL, R.string.detail_item_serial, FieldCategory.IDENTITY, FieldInputType.Text),
         FieldSpec(FieldKeys.IMEI, R.string.detail_item_imei, FieldCategory.IDENTITY, FieldInputType.Text),
         FieldSpec(FieldKeys.MEID, R.string.detail_item_meid, FieldCategory.IDENTITY, FieldInputType.Text),
@@ -87,10 +88,20 @@ object FieldCatalog {
         FieldSpec(FieldKeys.FINGERPRINT, R.string.detail_item_fingerprint, FieldCategory.SYSTEM, FieldInputType.Text),
         FieldSpec(FieldKeys.INCREMENTAL, R.string.detail_item_incremental, FieldCategory.SYSTEM, FieldInputType.Text),
         FieldSpec(FieldKeys.KERNEL, R.string.detail_item_kernel, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.KERNEL_VERSION, R.string.detail_item_kernel_version, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.BUILD_FLAVOR, R.string.detail_item_build_flavor, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.BUILD_DESCRIPTION, R.string.detail_item_build_description, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.RADIO, R.string.detail_item_radio, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.BASEBAND, R.string.detail_item_baseband, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.SECURITY_PATCH, R.string.detail_item_security_patch, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.VENDOR_SECURITY_PATCH, R.string.detail_item_vendor_security_patch, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.BUILD_DATE, R.string.detail_item_build_date, FieldCategory.SYSTEM, FieldInputType.Text),
+        FieldSpec(FieldKeys.BUILD_DATE_UTC, R.string.detail_item_build_date_utc, FieldCategory.SYSTEM, FieldInputType.Number()),
 
         // 硬件规格
         FieldSpec(FieldKeys.RAM, R.string.detail_item_ram, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.MEMORY)),
         FieldSpec(FieldKeys.CPU_CORES, R.string.detail_item_cpu_cores, FieldCategory.HARDWARE, FieldInputType.Number()),
+        FieldSpec(FieldKeys.CPU_MAX_FREQ, R.string.detail_item_cpu_max_freq, FieldCategory.HARDWARE, FieldInputType.Number(units = listOf("MHz"))),
         FieldSpec(FieldKeys.STORAGE, R.string.detail_item_storage, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.STORAGE)),
         FieldSpec(FieldKeys.STORAGE_USED_PERCENT, R.string.detail_item_storage_used_percent, FieldCategory.HARDWARE, FieldInputType.Number()),
         FieldSpec(FieldKeys.MAX_REFRESH_RATE, R.string.detail_item_max_refresh_rate, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.REFRESH)),
@@ -125,6 +136,7 @@ object FieldCatalog {
         FieldSpec(FieldKeys.GL_RENDERER, R.string.detail_item_gl_renderer, FieldCategory.RENDER, FieldInputType.Text),
         FieldSpec(FieldKeys.GL_VENDOR, R.string.detail_item_gl_vendor, FieldCategory.RENDER, FieldInputType.Text),
         FieldSpec(FieldKeys.SENSOR_VENDOR, R.string.detail_item_sensor_vendor, FieldCategory.RENDER, FieldInputType.Text),
+        FieldSpec(FieldKeys.SENSOR_COUNT, R.string.detail_item_sensor_count, FieldCategory.RENDER, FieldInputType.Number()),
 
         // 无障碍
         FieldSpec(FieldKeys.ACCESSIBILITY_SERVICE_COUNT, R.string.detail_item_accessibility_service_count, FieldCategory.ACCESSIBILITY, FieldInputType.Number()),

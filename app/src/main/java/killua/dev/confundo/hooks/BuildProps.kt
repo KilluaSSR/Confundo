@@ -52,6 +52,29 @@ object BuildProps {
         )
 
         put(fields.spoof(FieldKeys.SERIAL), "ro.serialno", "ro.boot.serialno")
+        put(fields.spoof(FieldKeys.BUILD_FLAVOR), "ro.build.flavor")
+        put(fields.spoof(FieldKeys.BUILD_DESCRIPTION), "ro.build.description")
+        put(fields.spoof(FieldKeys.RADIO), "gsm.version.baseband")
+        put(fields.spoof(FieldKeys.BASEBAND), "ro.boot.baseband", "ro.baseband")
+        put(fields.spoof(FieldKeys.SECURITY_PATCH), "ro.build.version.security_patch")
+        put(fields.spoof(FieldKeys.VENDOR_SECURITY_PATCH), "ro.vendor.build.security_patch")
+        put(fields.spoof(FieldKeys.BUILD_DATE), "ro.build.date")
+        put(fields.spoof(FieldKeys.BUILD_DATE_UTC), "ro.build.date.utc")
+        put(
+            fields.spoof(FieldKeys.NETWORK_OPERATOR),
+            "gsm.operator.numeric",
+            "gsm.sim.operator.numeric",
+        )
+        put(
+            fields.spoof(FieldKeys.NETWORK_OPERATOR_NAME),
+            "gsm.operator.alpha",
+            "gsm.sim.operator.alpha",
+        )
+        put(
+            fields.spoof(FieldKeys.NETWORK_COUNTRY),
+            "gsm.operator.iso-country",
+            "gsm.sim.operator.iso-country",
+        )
         put(fields.spoof(FieldKeys.INCREMENTAL), "ro.build.version.incremental")
         put(
             fields.spoof(FieldKeys.ANDROID_VERSION),

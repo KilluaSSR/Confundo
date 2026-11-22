@@ -1,9 +1,12 @@
 package killua.dev.confundo.hooks.delegates
 
 import android.content.pm.PackageInfo
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkInfo
+import android.net.Uri
 import android.net.wifi.WifiInfo
 import android.os.Bundle
 import com.highcapable.yukihookapi.hook.log.YLog
@@ -30,12 +33,16 @@ object SystemServerHooks : HookDelegate {
 
     private const val SETTINGS_PROVIDER = "com.android.providers.settings.SettingsProvider"
     private const val ANDROID_ID_SETTING = "android_id"
+    private const val DEVICE_NAME_SETTING = "device_name"
 
     private val pendingServices = ConcurrentHashMap<String, (Class<*>) -> Unit>()
     private val hookedServices: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     @Volatile
     private var settingsProviderHooked = false
+
+    @Volatile
+    private var settingsQueryHooked = false
 
     override fun PackageParam.apply(fields: Map<String, String>) {
         hookPackageInfo()
@@ -57,8 +64,21 @@ object SystemServerHooks : HookDelegate {
                     afterHook {
                         val provider = instanceOrNull ?: return@afterHook
                         if (provider.javaClass.name != SETTINGS_PROVIDER) return@afterHook
-                        with(param) { hookSettingsProviderCall(provider.javaClass) }
+                        with(param) {
+                            hookSettingsProviderCall(provider.javaClass)
+                            hookSettingsProviderQuery(provider.javaClass)
+                        }
                     }
+                }
+            }
+        }
+
+        // attachInfo 可能早于模块加载；直接解析已加载的 SettingsProvider 作为兜底。
+        runCatching {
+            SETTINGS_PROVIDER.toClassOrNull()?.let { clazz ->
+                with(param) {
+                    hookSettingsProviderCall(clazz)
+                    hookSettingsProviderQuery(clazz)
                 }
             }
         }
@@ -80,6 +100,57 @@ object SystemServerHooks : HookDelegate {
                 }
             }
         }
+    }
+
+    private fun PackageParam.hookSettingsProviderQuery(clazz: Class<*>) {
+        if (settingsQueryHooked) return
+        settingsQueryHooked = true
+        clazz.hook {
+            runCatching {
+                injectMember {
+                    method { name = "query" }.all()
+                    afterHook {
+                        if (!args.isDeviceNameQuery()) return@afterHook
+                        val value = with(SystemCaller) { callerDeviceName() } ?: return@afterHook
+                        val cursor = result as? Cursor ?: return@afterHook
+                        patchSettingsCursor(cursor, value)?.let { result = it }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun Array<Any?>.isDeviceNameQuery(): Boolean = any { arg ->
+        when (arg) {
+            is Uri -> arg.lastPathSegment == DEVICE_NAME_SETTING ||
+                arg.pathSegments?.contains(DEVICE_NAME_SETTING) == true
+            is Array<*> -> arg.any { it == DEVICE_NAME_SETTING }
+            else -> arg == DEVICE_NAME_SETTING
+        }
+    }
+
+    private fun patchSettingsCursor(cursor: Cursor, value: String): Cursor? {
+        val columns = cursor.columnNames
+        val valueIndex = columns.indexOf("value")
+        if (valueIndex < 0) return null
+        val patched = MatrixCursor(columns, cursor.count.coerceAtLeast(0))
+        cursor.moveToPosition(-1)
+        while (cursor.moveToNext()) {
+            val row = arrayOfNulls<Any?>(columns.size)
+            for (index in columns.indices) {
+                row[index] = when (cursor.getType(index)) {
+                    Cursor.FIELD_TYPE_NULL -> null
+                    Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index)
+                    Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(index)
+                    Cursor.FIELD_TYPE_BLOB -> cursor.getBlob(index)
+                    else -> cursor.getString(index)
+                }
+            }
+            row[valueIndex] = value
+            patched.addRow(row)
+        }
+        runCatching { cursor.close() }
+        return patched
     }
 
     // ---- service class resolution ---------------------------------------

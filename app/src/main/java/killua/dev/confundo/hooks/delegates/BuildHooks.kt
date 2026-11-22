@@ -31,6 +31,7 @@ object BuildHooks : HookDelegate {
 
         versionClass?.let { vClass ->
             spoofStaticField(vClass, "INCREMENTAL", fields.spoof(FieldKeys.INCREMENTAL))
+            spoofStaticField(vClass, "SECURITY_PATCH", fields.spoof(FieldKeys.SECURITY_PATCH))
             val realSdk = android.os.Build.VERSION.SDK_INT
             fields.spoof(FieldKeys.SDK_INT)?.toIntOrNull()?.let { sdk ->
                 val effectiveSdk = sdk.coerceAtLeast(realSdk)
@@ -39,6 +40,11 @@ object BuildHooks : HookDelegate {
             fields.spoof(FieldKeys.ANDROID_VERSION)?.let { release ->
                 runCatching { vClass.field { name = "RELEASE" }.ignored().get().set(release) }
             }
+        }
+
+        spoofStaticField(buildClass, "RADIO", fields.spoof(FieldKeys.RADIO))
+        buildClass.method { name = "getRadioVersion" }.ignoredError().hook {
+            before { fields.spoof(FieldKeys.RADIO)?.let { result = it } }
         }
 
         buildClass.method {

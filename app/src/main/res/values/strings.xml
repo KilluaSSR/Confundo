@@ -45,6 +45,7 @@
     <string name="template_pick_empty">没有已配置伪装数据的应用</string>
     <string name="detail_item_device_id">DeviceID</string>
     <string name="detail_item_android_id">AndroidID</string>
+    <string name="detail_item_device_name">设备名称</string>
     <string name="detail_item_network_country">网络国家</string>
     <string name="detail_item_network_operator">网络运营商</string>
     <string name="detail_item_network_operator_name">网络运营商名称</string>
@@ -68,6 +69,17 @@
     <string name="detail_item_ram">物理内存</string>
     <string name="detail_item_cpu_cores">处理器核心数</string>
     <string name="detail_item_kernel">Kernel版本</string>
+    <string name="detail_item_kernel_version">内核编译版本</string>
+    <string name="detail_item_build_flavor">构建 Flavor</string>
+    <string name="detail_item_build_description">构建描述</string>
+    <string name="detail_item_radio">基带版本 (RADIO)</string>
+    <string name="detail_item_baseband">基带平台</string>
+    <string name="detail_item_security_patch">安全补丁级别</string>
+    <string name="detail_item_vendor_security_patch">供应商安全补丁</string>
+    <string name="detail_item_build_date">构建日期</string>
+    <string name="detail_item_build_date_utc">构建 UTC 时间戳</string>
+    <string name="detail_item_cpu_max_freq">CPU 最大频率</string>
+    <string name="detail_item_sensor_count">传感器数量</string>
     <string name="detail_item_storage">存储空间</string>
     <string name="detail_item_storage_used_percent">存储已占用百分比 (%)</string>
     <string name="detail_item_boot_time">开机时间</string>

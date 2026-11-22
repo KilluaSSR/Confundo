@@ -77,7 +77,15 @@ enum class SystemPropKey(val prop: String, val fieldKey: String) {
     FINGERPRINT("ro.build.fingerprint", killua.dev.confundo.ui.pages.home.FieldKeys.FINGERPRINT),
     VERSION_RELEASE("ro.build.version.release", killua.dev.confundo.ui.pages.home.FieldKeys.ANDROID_VERSION),
     VERSION_SDK("ro.build.version.sdk", killua.dev.confundo.ui.pages.home.FieldKeys.SDK_INT),
-    SERIAL("ro.serialno", killua.dev.confundo.ui.pages.home.FieldKeys.SERIAL);
+    SERIAL("ro.serialno", killua.dev.confundo.ui.pages.home.FieldKeys.SERIAL),
+    FLAVOR("ro.build.flavor", killua.dev.confundo.ui.pages.home.FieldKeys.BUILD_FLAVOR),
+    DESCRIPTION("ro.build.description", killua.dev.confundo.ui.pages.home.FieldKeys.BUILD_DESCRIPTION),
+    RADIO("gsm.version.baseband", killua.dev.confundo.ui.pages.home.FieldKeys.RADIO),
+    BASEBAND("ro.boot.baseband", killua.dev.confundo.ui.pages.home.FieldKeys.BASEBAND),
+    SECURITY_PATCH("ro.build.version.security_patch", killua.dev.confundo.ui.pages.home.FieldKeys.SECURITY_PATCH),
+    VENDOR_SECURITY_PATCH("ro.vendor.build.security_patch", killua.dev.confundo.ui.pages.home.FieldKeys.VENDOR_SECURITY_PATCH),
+    BUILD_DATE("ro.build.date", killua.dev.confundo.ui.pages.home.FieldKeys.BUILD_DATE),
+    BUILD_DATE_UTC("ro.build.date.utc", killua.dev.confundo.ui.pages.home.FieldKeys.BUILD_DATE_UTC);
 
     companion object {
         private val byProp = entries.associateBy { it.prop }
@@ -94,6 +102,8 @@ enum class SettingsKey(
     val fieldKey: String,
 ) {
     ANDROID_ID(SettingsNamespace.SECURE, "android_id", killua.dev.confundo.ui.pages.home.FieldKeys.ANDROID_ID),
+    BLUETOOTH_NAME(SettingsNamespace.SECURE, "bluetooth_name", killua.dev.confundo.ui.pages.home.FieldKeys.DEVICE_NAME),
+    DEVICE_NAME(SettingsNamespace.GLOBAL, "device_name", killua.dev.confundo.ui.pages.home.FieldKeys.DEVICE_NAME),
     TOUCH_EXPLORATION(SettingsNamespace.SECURE, "touch_exploration_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.TALKBACK_ENABLED),
     HIGH_CONTRAST(SettingsNamespace.SECURE, "high_text_contrast_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.HIGH_CONTRAST_TEXT),
     COLOR_INVERSION(SettingsNamespace.SECURE, "accessibility_display_inversion_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.COLOR_INVERSION),

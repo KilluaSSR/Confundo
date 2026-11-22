@@ -3,7 +3,10 @@ package killua.dev.confundo.data
 import android.os.Build
 import killua.dev.confundo.ui.pages.home.FieldKeys
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 object RandomEngine {
@@ -74,6 +77,10 @@ object RandomEngine {
         val kernel = p.kernelOptions.securePick()
         val buildId = randomBuildId()
         val incremental = randomInt(10_000_000, 99_999_999).toString()
+        val nowMs = System.currentTimeMillis()
+        val buildUtcSeconds = (nowMs - daysMs(randomInt(30, 720))) / 1000
+        val patchUtcSeconds = buildUtcSeconds - randomInt(0, 60) * SECONDS_PER_DAY
+        val vendorPatchUtcSeconds = buildUtcSeconds - randomInt(0, 90) * SECONDS_PER_DAY
         val batteryStatus = BatteryStatus.entries.securePick()
         val batteryPlugged = when (batteryStatus) {
             BatteryStatus.CHARGING, BatteryStatus.FULL -> BatteryPlugged.entries.securePick()
@@ -82,6 +89,12 @@ object RandomEngine {
 
         // 版本随机化：严格落在 [本机真实值, 上限] 区间内，绝不低于本机真实值，也不超过上限。
         val realSdk = Build.VERSION.SDK_INT
+        val realCores = Runtime.getRuntime().availableProcessors()
+        val cpuCores = if (p.cpuCores == realCores) {
+            (p.cpuCores - 2).coerceAtLeast(4)
+        } else {
+            p.cpuCores
+        }
         val realAndroidVersion = Build.VERSION.RELEASE?.substringBefore('.')?.toIntOrNull()
             ?: sdkToAndroidVersion(realSdk)
         val sdkInt = randomInt(realSdk.coerceAtMost(MAX_SDK_INT), MAX_SDK_INT)
@@ -93,6 +106,7 @@ object RandomEngine {
         return buildMap {
             put(FieldKeys.DEVICE_ID, randomHex(16))
             put(FieldKeys.ANDROID_ID, randomHex(16))
+            put(FieldKeys.DEVICE_NAME, randomAlphaNum(10))
             put(FieldKeys.SERIAL, randomAlphaNum(12))
             put(FieldKeys.IMEI, generateImei())
             put(FieldKeys.MEID, generateMeid())
@@ -123,9 +137,23 @@ object RandomEngine {
             put(FieldKeys.FINGERPRINT, p.buildFingerprint(buildId, incremental))
             put(FieldKeys.INCREMENTAL, incremental)
             put(FieldKeys.KERNEL, kernel)
+            put(FieldKeys.KERNEL_VERSION, formatKernelVersion(buildUtcSeconds))
+            put(FieldKeys.BUILD_FLAVOR, "${p.product}-user")
+            put(
+                FieldKeys.BUILD_DESCRIPTION,
+                "${p.product}-user $androidVersion $buildId $incremental release-keys",
+            )
+            put(FieldKeys.RADIO, p.radioVersion(buildId))
+            put(FieldKeys.BASEBAND, p.basebandFor())
+            put(FieldKeys.SECURITY_PATCH, formatPatchDate(patchUtcSeconds))
+            put(FieldKeys.VENDOR_SECURITY_PATCH, formatPatchDate(vendorPatchUtcSeconds))
+            put(FieldKeys.BUILD_DATE, formatBuildDate(buildUtcSeconds, buildTimeZone(p.brand)))
+            put(FieldKeys.BUILD_DATE_UTC, buildUtcSeconds.toString())
 
             put(FieldKeys.RAM, "$ramGb GB")
-            put(FieldKeys.CPU_CORES, p.cpuCores.toString())
+            put(FieldKeys.CPU_CORES, cpuCores.toString())
+            put(FieldKeys.CPU_MAX_FREQ, "${p.maxFreqMhzOrDefault()} MHz")
+            put(FieldKeys.SENSOR_COUNT, p.sensorCountOrDefault().toString())
             put(FieldKeys.STORAGE, "$romGb GB")
             put(FieldKeys.STORAGE_USED_PERCENT, randomInt(25, 85).toString())
             put(FieldKeys.MAX_REFRESH_RATE, "$refresh Hz")
@@ -140,7 +168,7 @@ object RandomEngine {
             put(FieldKeys.BATTERY_CURRENT, randomInt(300, 3500).toString())
             put(FieldKeys.BATTERY_TECHNOLOGY, batteryTechs.securePick())
 
-            val now = System.currentTimeMillis()
+            val now = nowMs
             put(
                 FieldKeys.ACTIVATION_TIME,
                 if (includeActivationTime) (now - daysMs(randomInt(30, 720))).toString() else "",
@@ -172,6 +200,49 @@ object RandomEngine {
             put(FieldKeys.POWER_ENDS_CALL, tf())
         }
     }
+
+    private fun DeviceProfile.radioVersion(buildId: String): String =
+        radio.ifBlank {
+            val compactModel = model.filter(Char::isLetterOrDigit)
+            "$compactModel-${buildId.replace(".", "")}"
+        }
+
+    private fun DeviceProfile.basebandFor(): String = baseband.ifBlank {
+        when {
+            hardware.startsWith("mt") -> "mtk"
+            brand == "google" -> "shannon"
+            brand == "samsung" && hardware != "qcom" -> "shannon"
+            else -> "msm"
+        }
+    }
+
+    private fun DeviceProfile.maxFreqMhzOrDefault(): Int =
+        maxFreqMhz.takeIf { it > 0 } ?: randomInt(2400, 3500)
+
+    private fun DeviceProfile.sensorCountOrDefault(): Int =
+        sensorCount.takeIf { it > 0 } ?: randomInt(20, 40)
+
+    private fun buildTimeZone(brand: String): String = when (brand.lowercase(Locale.US)) {
+        "samsung" -> "Asia/Seoul"
+        "google" -> "America/Los_Angeles"
+        "xiaomi", "vivo", "oppo", "oneplus" -> "Asia/Shanghai"
+        else -> "UTC"
+    }
+
+    private fun formatBuildDate(epochSeconds: Long, timeZone: String): String =
+        SimpleDateFormat("EEE MMM d HH:mm:ss zzz yyyy", Locale.US).apply {
+            this.timeZone = TimeZone.getTimeZone(timeZone)
+        }.format(Date(epochSeconds * 1000))
+
+    private fun formatKernelVersion(epochSeconds: Long): String =
+        "#1 SMP PREEMPT " + SimpleDateFormat("EEE MMM d HH:mm:ss 'UTC' yyyy", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(epochSeconds * 1000))
+
+    private fun formatPatchDate(epochSeconds: Long): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(epochSeconds * 1000))
 
     fun randomHex(length: Int): String =
         (1..length).joinToString("") { HEX[rng.nextInt(16)].toString() }
@@ -278,6 +349,7 @@ object RandomEngine {
 
     private const val HEX = "0123456789abcdef"
     private const val ALNUM = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    private const val SECONDS_PER_DAY = 86_400L
 
     private const val FALLBACK_GMS_VERSION = "26.32.34"
     private const val FALLBACK_PLAY_VERSION = "52.4.41"

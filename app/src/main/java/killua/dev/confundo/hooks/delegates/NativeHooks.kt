@@ -42,7 +42,29 @@ object NativeHooks : HookDelegate {
             fields.spoof(FieldKeys.TIMEZONE)?.let { put("persist.sys.timezone", it) }
         }
         val hideVpn = fields[FieldKeys.HIDE_VPN]?.toBooleanStrictOrNull() == true
-        if (props.isEmpty() && !hideVpn) return
+        val kernel = fields.spoof(FieldKeys.KERNEL).orEmpty()
+        val kernelVersion = fields.spoof(FieldKeys.KERNEL_VERSION).orEmpty()
+        val cpuCores = fields.spoof(FieldKeys.CPU_CORES)?.toIntOrNull() ?: 0
+        val cpuMaxFreqKhz = fields.spoof(FieldKeys.CPU_MAX_FREQ)
+            ?.filter(Char::isDigit)
+            ?.toLongOrNull()
+            ?.times(1000)
+            ?: 0L
+        val memTotalBytes = parseSizeBytes(fields.spoof(FieldKeys.RAM), BYTES_PER_GIB)
+        val storageTotalBytes = parseSizeBytes(fields.spoof(FieldKeys.STORAGE), BYTES_PER_GB)
+        val storageFreeBytes = if (storageTotalBytes > 0) {
+            val used = fields.spoof(FieldKeys.STORAGE_USED_PERCENT)
+                ?.replace(Regex("[^0-9.]"), "")
+                ?.toDoubleOrNull()
+                ?.coerceIn(0.0, 100.0)
+                ?: 0.0
+            (storageTotalBytes * ((100.0 - used) / 100.0)).toLong()
+        } else {
+            0L
+        }
+        val hasNativeValues = kernel.isNotEmpty() || kernelVersion.isNotEmpty() ||
+            cpuCores > 0 || cpuMaxFreqKhz > 0 || memTotalBytes > 0 || storageTotalBytes > 0
+        if (props.isEmpty() && !hideVpn && !hasNativeValues) return
 
         if (!ensureLibrariesLoaded()) {
             YLog.warn("Confundo native libs not loaded, skip native spoof")
@@ -51,7 +73,6 @@ object NativeHooks : HookDelegate {
 
         val cacheDir = writableCacheDir(packageName)
         val vulkanName = fields.spoof(FieldKeys.GL_RENDERER).orEmpty()
-        val kernel = fields.spoof(FieldKeys.KERNEL).orEmpty()
 
         val ok = runCatching {
             NativeBridge.nativeInstall(
@@ -59,6 +80,12 @@ object NativeHooks : HookDelegate {
                 values = props.values.toTypedArray(),
                 cacheDir = cacheDir,
                 kernel = kernel,
+                kernelVersion = kernelVersion,
+                cpuCores = cpuCores,
+                cpuMaxFreqKhz = cpuMaxFreqKhz,
+                memTotalBytes = memTotalBytes,
+                storageTotalBytes = storageTotalBytes,
+                storageFreeBytes = storageFreeBytes,
                 vulkanDeviceName = vulkanName,
                 hideVpn = hideVpn,
             )
@@ -72,6 +99,14 @@ object NativeHooks : HookDelegate {
             YLog.info("Confundo native spoof installed for $packageName (${props.size} props)")
         }
     }
+
+    private fun parseSizeBytes(value: String?, unitBytes: Long): Long {
+        val number = value?.replace(Regex("[^0-9.]"), "")?.toDoubleOrNull() ?: return 0L
+        return (number * unitBytes).toLong()
+    }
+
+    private const val BYTES_PER_GIB = 1024L * 1024L * 1024L
+    private const val BYTES_PER_GB = 1000L * 1000L * 1000L
 
     /** 目标 App 自身的可写缓存目录，仅用于 native 侧生成改写后的 build.prop / proc 文件（只读打开，不执行）。 */
     private fun writableCacheDir(pkg: String): String {

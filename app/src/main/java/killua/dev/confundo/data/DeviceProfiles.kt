@@ -26,6 +26,14 @@ data class DeviceProfile(
     val glVendor: String,
     val openglVersion: String,
     val sensorVendor: String,
+    /** 基带版本串；为空时按型号自动生成。 */
+    val radio: String = "",
+    /** ro.boot.baseband；为空时按硬件/品牌推导。 */
+    val baseband: String = "",
+    /** CPU 最大频率 (MHz)；0 表示随机生成。 */
+    val maxFreqMhz: Int = 0,
+    /** 传感器目标数量；0 表示随机生成。 */
+    val sensorCount: Int = 0,
 ) {
     fun buildFingerprint(buildId: String, incremental: String): String =
         "$brand/$product/$device:$androidVersion/$buildId/$incremental:user/release-keys"

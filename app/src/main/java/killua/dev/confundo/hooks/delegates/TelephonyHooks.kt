@@ -13,6 +13,9 @@ object TelephonyHooks : HookDelegate {
 
         val deviceId = fields.spoof(FieldKeys.DEVICE_ID) ?: fields.spoof(FieldKeys.IMEI)
         val imei = fields.spoof(FieldKeys.IMEI) ?: fields.spoof(FieldKeys.DEVICE_ID)
+        val simOperator = fields.spoof(FieldKeys.NETWORK_OPERATOR)
+        val simOperatorName = fields.spoof(FieldKeys.NETWORK_OPERATOR_NAME)
+        val carrierId = simOperator?.let(::carrierIdFor)
 
         tmClass.hook {
             deviceId?.let { value ->
@@ -147,6 +150,53 @@ object TelephonyHooks : HookDelegate {
                 } catch (_: Exception) {
                 }
             }
+
+            simOperator?.let { operator ->
+                try {
+                    injectMember { method { name = "getSimOperator" }; afterHook { result = operator } }
+                } catch (_: NoSuchMethodError) {
+                } catch (_: Exception) {
+                }
+                try {
+                    injectMember { method { name = "getSimOperator"; param(Int::class.java) }; afterHook { result = operator } }
+                } catch (_: NoSuchMethodError) {
+                } catch (_: Exception) {
+                }
+            }
+
+            simOperatorName?.let { operatorName ->
+                try {
+                    injectMember { method { name = "getSimOperatorName" }; afterHook { result = operatorName } }
+                } catch (_: NoSuchMethodError) {
+                } catch (_: Exception) {
+                }
+                try {
+                    injectMember {
+                        method { name = "getSimOperatorName"; param(Int::class.java) }
+                        afterHook { result = operatorName }
+                    }
+                } catch (_: NoSuchMethodError) {
+                } catch (_: Exception) {
+                }
+                try {
+                    injectMember { method { name = "getSimCarrierIdName" }; afterHook { result = operatorName } }
+                } catch (_: NoSuchMethodError) {
+                } catch (_: Exception) {
+                }
+            }
+
+            carrierId?.let { id ->
+                try {
+                    injectMember { method { name = "getSimCarrierId" }; afterHook { result = id } }
+                } catch (_: NoSuchMethodError) {
+                } catch (_: Exception) {
+                }
+                try {
+                    injectMember { method { name = "getSimSpecificCarrierId" }; afterHook { result = id } }
+                } catch (_: NoSuchMethodError) {
+                } catch (_: Exception) {
+                }
+            }
         }
 
         subInfoClass?.hook {
@@ -174,5 +224,22 @@ object TelephonyHooks : HookDelegate {
                 }
             }
         }
+    }
+
+    /** AOSP carrier_list.textpb 中的 canonical carrier id。 */
+    private fun carrierIdFor(numeric: String): Int = when (numeric) {
+        "46000" -> 1435
+        "46001" -> 1436
+        "46011" -> 2237
+        "310260" -> 1
+        "310410" -> 1187
+        "44010" -> 850
+        "44020" -> 1894
+        "45005" -> 1891
+        "46692" -> 1884
+        "52501" -> 31
+        "23410" -> 1492
+        "26201" -> 3
+        else -> -1
     }
 }

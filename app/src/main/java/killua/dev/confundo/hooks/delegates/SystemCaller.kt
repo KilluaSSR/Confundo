@@ -33,6 +33,23 @@ internal object SystemCaller {
         return null
     }
 
+    /** 仅读取调用方 App 的 device_name，不要求 SYSTEM_SERVER 注入模式。 */
+    fun PackageParam.callerDeviceName(): String? {
+        val uid = Binder.getCallingUid()
+        if (uid < 10_000) return null
+
+        val packages = uidPackages[uid] ?: packagesForUid(uid).also {
+            if (it.isNotEmpty()) uidPackages[uid] = it
+        }
+        for (pkg in packages) {
+            val p = prefs(pkg)
+            if (!runCatching { p.getBoolean(FieldKeys.ENABLED, false) }.getOrDefault(false)) continue
+            val name = runCatching { p.getString(FieldKeys.DEVICE_NAME, "") }.getOrDefault("")
+            if (name.isNotBlank()) return name
+        }
+        return null
+    }
+
     private fun packagesForUid(uid: Int): Array<String> = runCatching<Array<String>> {
         val appGlobals = Class.forName("android.app.AppGlobals")
         val pm = appGlobals.getDeclaredMethod("getPackageManager").invoke(null)
