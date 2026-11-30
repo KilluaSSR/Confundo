@@ -35,13 +35,25 @@ object SettingsBindings {
     /** Native Hook 全局开关 → SP（Hook 进程读取 confundo_global）。 */
     @Provides
     @IntoSet
-    fun nativeHookBridge(@ApplicationContext context: Context): SettingBinding<*> =
+    fun nativeHookBridge(configRepository: ConfigRepository): SettingBinding<*> =
         bindSetting(ConfundoSettings.nativeHookEnabled) { enabled ->
-            withContext(Dispatchers.IO) {
-                context.prefs(FieldKeys.GLOBAL_PREFS).edit {
-                    putBoolean(FieldKeys.NATIVE_HOOK_ENABLED, enabled)
-                }
-            }
+            configRepository.setNativeHookEnabled(enabled)
+        }
+
+    /** 开机激活时间开关 → SP（关闭时全应用该字段强制 Disabled，Hook 进程与 UI 同步生效）。 */
+    @Provides
+    @IntoSet
+    fun randomizeActivationTimeBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.randomizeActivationTime) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.RANDOMIZE_ACTIVATION_TIME, enabled)
+        }
+
+    /** 开机时间开关 → SP（关闭时全应用该字段强制 Disabled，Hook 进程与 UI 同步生效）。 */
+    @Provides
+    @IntoSet
+    fun randomizeBootTimeBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.randomizeBootTime) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.RANDOMIZE_BOOT_TIME, enabled)
         }
 
     /** 自动重置开关 → 调度/取消周期任务（启动时也会应用一次当前值）。 */

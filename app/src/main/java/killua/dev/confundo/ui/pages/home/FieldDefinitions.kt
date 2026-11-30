@@ -10,6 +10,10 @@ object FieldKeys {
     const val NATIVE_HOOK_ENABLED = "_native_hook_enabled"
 
     const val INJECT_MODE = "_inject_mode"
+    const val DISABLED_FIELDS = "_disabled_fields"
+
+    const val RANDOMIZE_ACTIVATION_TIME = "_randomize_activation_time"
+    const val RANDOMIZE_BOOT_TIME = "_randomize_boot_time"
 
     const val DEVICE_ID = "device_id"
     const val ANDROID_ID = "android_id"

@@ -1,5 +1,13 @@
 package killua.dev.confundo.ui.pages.home
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -46,11 +55,11 @@ import killua.dev.arsenal.material.ArsenalTokens
 import killua.dev.arsenal.material.templates.basics.ArsenalRowGroup
 import killua.dev.arsenal.material.templates.basics.LoadingView
 import killua.dev.arsenal.material.templates.scaffolds.ArsenalDetailScaffold
-import killua.dev.arsenal.material.templates.settings.SettingsItem
 import killua.dev.arsenal.navigation.annotation.NavDestination
 import killua.dev.confundo.R
 import killua.dev.confundo.data.FieldCatalog
 import killua.dev.confundo.data.FieldSpec
+import killua.dev.confundo.data.FieldState
 import killua.dev.confundo.ui.components.FieldInputDialog
 import killua.dev.confundo.ui.components.TextInputDialog
 import killua.dev.confundo.ui.theme.Dimens
@@ -63,16 +72,18 @@ fun TemplateDetailPage(backStackEntry: NavBackStackEntry) {
     val viewModel: TemplateDetailViewModel = hiltViewModel()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val templateId = backStackEntry.arguments?.getString("templateId") ?: "new"
+    val selecting = state.selectedKeys.isNotEmpty()
 
     LaunchedEffect(templateId) { viewModel.dispatch(TemplateDetailIntent.Load(templateId)) }
-
+    BackHandler(selecting) { viewModel.dispatch(TemplateDetailIntent.ClearFieldSelection) }
 
     var editingSpec by remember { mutableStateOf<FieldSpec?>(null) }
     var editingTitle by remember { mutableStateOf("") }
     var editingValue by remember { mutableStateOf("") }
     var editingName by remember { mutableStateOf(false) }
 
-    ArsenalDetailScaffold(backContentDescription = stringResource(R.string.cd_back), 
+    ArsenalDetailScaffold(
+        backContentDescription = stringResource(R.string.cd_back),
         title = state.name.ifEmpty {
             if (state.isNew) stringResource(R.string.template_new) else ""
         },
@@ -147,26 +158,63 @@ fun TemplateDetailPage(backStackEntry: NavBackStackEntry) {
                                 title = stringResource(category.titleRes),
                                 rows = specs.map { spec ->
                                     { slot ->
-                                        val title = stringResource(spec.labelRes)
-                                        SettingsItem(
-                                            title = title,
-                                            value = state.fields[spec.key] ?: "",
-                                            onClick = {
-                                                editingSpec = spec
-                                                editingTitle = title
-                                                editingValue = state.fields[spec.key] ?: ""
-                                            },
+                                        SpoofFieldRow(
+                                            spec = spec,
+                                            fieldState = state.fieldStates[spec.key] ?: FieldState.Unset,
+                                            selecting = selecting,
+                                            selected = spec.key in state.selectedKeys,
+                                            enabled = true,
                                             shape = slot.shape,
-                                            containerColor = slot.color,
+                                            defaultContainerColor = slot.color,
+                                            onEdit = { s, title, initial ->
+                                                editingSpec = s
+                                                editingTitle = title
+                                                editingValue = initial
+                                            },
+                                            onToggleSelect = { key ->
+                                                viewModel.dispatch(TemplateDetailIntent.ToggleSelectField(key))
+                                            },
                                         )
                                     }
                                 },
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(if (selecting) 96.dp else 16.dp))
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = selecting,
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessLow,
+                    ),
+                ) { it } + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
+                exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                ) { it } + fadeOut(spring(stiffness = Spring.StiffnessMedium)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+            ) {
+                FieldSelectionToolbar(
+                    selectedCount = state.selectedKeys.size,
+                    allSelected = state.allSelected,
+                    onExit = { viewModel.dispatch(TemplateDetailIntent.ClearFieldSelection) },
+                    onToggleSelectAll = { viewModel.dispatch(TemplateDetailIntent.ToggleSelectAllFields) },
+                    onEnableSelected = {
+                        viewModel.dispatch(TemplateDetailIntent.BatchSetFieldsDisabled(disabled = false))
+                    },
+                    onDisableSelected = {
+                        viewModel.dispatch(TemplateDetailIntent.BatchSetFieldsDisabled(disabled = true))
+                    },
+                )
             }
         }
     }

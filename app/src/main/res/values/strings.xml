@@ -90,7 +90,7 @@
     <string name="detail_item_battery_status_summary">可选设置：charging (充电中), discharging (放电中), full (已充满), not_charging (未充电)</string>
 
     <string name="detail_item_battery_plugged">电源连接类型</string>
-    <string name="detail_item_battery_plugged_summary">可选设置：ac (交流电), usb (USB接口), wireless (无线充电)</string>
+    <string name="detail_item_battery_plugged_summary">可选设置：unplugged (未连接), ac (交流电), usb (USB接口), wireless (无线充电)</string>
 
     <string name="detail_item_battery_voltage">电池实时电压 (mV)</string>
     <string name="detail_item_battery_voltage_summary">标准电压通常在 3700 至 4400 毫伏之间</string>
@@ -143,7 +143,7 @@
     <string name="random_fill_done">随机填充完成</string>
     <string name="apply_all_done">一键应用完成</string>
     <string name="dialog_apply_all_title">确认一键应用</string>
-    <string name="dialog_apply_all_message">将给所有应用程序逐个随机生成信息并应用。每个程序读取到的信息互不相同。</string>
+    <string name="dialog_apply_all_message">将为未启用的应用逐个随机生成指纹并启用，同时为已启用的应用自动补齐未生成的新字段（已有值与不生效字段保持不变）。</string>
 
     <!-- New fingerprint fields -->
     <string name="detail_item_gl_renderer">GL 渲染器</string>
@@ -180,7 +180,7 @@
 
     <!-- Settings -->
     <string name="settings_auto_refresh_title">定时自动重置</string>
-    <string name="settings_auto_refresh_summary">开启后将按设定周期，自动为所有"受自动重置影响"的应用重新随机化其已填充字段。空字段不会被修改。</string>
+    <string name="settings_auto_refresh_summary">开启后将按设定周期，自动为所有"受自动重置影响"的应用重新随机化非不生效字段。</string>
     <string name="settings_interval_title">重置周期</string>
     <string name="settings_interval_days">每 %1$d 天</string>
     <string name="settings_run_now">立即执行一次</string>
@@ -205,6 +205,13 @@
     <string name="feedback_native_on_done">已对 %1$d 个应用开启 Native Hook</string>
     <string name="feedback_native_off_done">已对 %1$d 个应用关闭 Native Hook</string>
     <string name="feedback_template_deleted">已删除 %1$d 个模版</string>
+    <string name="field_state_unset">未生成</string>
+    <string name="field_state_disabled">不生效</string>
+    <string name="field_action_enable">生效</string>
+    <string name="field_action_disable">不生效</string>
+    <string name="feedback_fields_disabled">已将 %1$d 个字段设为不生效</string>
+    <string name="feedback_fields_enabled">已将 %1$d 个字段恢复生效</string>
+    <string name="feedback_fields_enabled_with_time_locked">已恢复 %1$d 个字段（时间字段受全局开关限制仍不生效）</string>
 
     <!-- Delete confirmation -->
     <string name="dialog_delete_template_title">删除模版？</string>

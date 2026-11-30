@@ -32,6 +32,69 @@ sealed interface FieldInputType {
 }
 
 
+sealed interface FieldState {
+    /** 显式不生效：Hook 放行系统真实值，随机填充与定时重置均跳过。 */
+    data object Disabled : FieldState
+
+    /** 未生成：当前无值（放行真实值），但随机填充、定时重置或补齐新字段时会生成值。 */
+    data object Unset : FieldState
+
+    /** 生效中：Hook 返回 [value]，随机填充与定时重置会更新其值。 */
+    data class Active(val value: String) : FieldState
+}
+
+fun resolveFieldState(
+    key: String,
+    rawValue: String?,
+    disabledKeys: Set<String>,
+    allowActivationTime: Boolean,
+    allowBootTime: Boolean,
+): FieldState {
+    if (isFieldDisabled(key, disabledKeys, allowActivationTime, allowBootTime)) {
+        return FieldState.Disabled
+    }
+    val nonBlank = rawValue?.takeIf { it.isNotBlank() }
+    return if (nonBlank != null) FieldState.Active(nonBlank) else FieldState.Unset
+}
+
+fun isFieldDisabled(
+    key: String,
+    disabledKeys: Set<String>,
+    allowActivationTime: Boolean,
+    allowBootTime: Boolean,
+): Boolean =
+    isGloballyDisabledTimeKey(key, allowActivationTime, allowBootTime) || key in disabledKeys
+
+fun isGloballyDisabledTimeKey(
+    key: String,
+    allowActivationTime: Boolean,
+    allowBootTime: Boolean,
+): Boolean =
+    (key == FieldKeys.ACTIVATION_TIME && !allowActivationTime) ||
+        (key == FieldKeys.BOOT_TIME && !allowBootTime)
+
+object DisabledFieldsCodec {
+    fun decode(raw: String?): Set<String> {
+        if (raw.isNullOrBlank() || raw == "[]") return emptySet()
+        return raw.trim()
+            .removeSurrounding("[", "]")
+            .split(',')
+            .mapNotNull { token ->
+                token.trim().removeSurrounding("\"").takeIf { it.isNotEmpty() }
+            }
+            .toSet()
+    }
+
+    fun encode(keys: Set<String>): String {
+        if (keys.isEmpty()) return ""
+        return keys.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .sorted()
+            .joinToString(",")
+    }
+}
+
 data class FieldSpec(
     val key: String,
     @StringRes val labelRes: Int,

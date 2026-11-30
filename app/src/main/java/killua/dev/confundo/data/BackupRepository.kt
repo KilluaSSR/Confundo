@@ -37,6 +37,7 @@ class BackupRepository @Inject constructor(
         private const val KEY_NATIVE_HOOK = "nativeHookEnabled"
         private const val KEY_INJECT_MODE = "injectMode"
         private const val KEY_FIELDS = "fields"
+        private const val KEY_DISABLED_FIELDS = "disabledFields"
 
         private const val KEY_TEMPLATE_ID = "id"
         private const val KEY_TEMPLATE_NAME = "name"
@@ -97,6 +98,9 @@ class BackupRepository @Inject constructor(
             obj.put(KEY_NATIVE_HOOK, cfg.nativeHookEnabled)
             obj.put(KEY_INJECT_MODE, cfg.injectMode.storage)
             obj.put(KEY_FIELDS, fieldsToJson(cfg.fields))
+            if (cfg.disabledFields.isNotEmpty()) {
+                obj.put(KEY_DISABLED_FIELDS, disabledToJson(cfg.disabledFields))
+            }
             appsArr.put(obj)
         }
         root.put(KEY_APPS, appsArr)
@@ -108,6 +112,9 @@ class BackupRepository @Inject constructor(
             obj.put(KEY_TEMPLATE_ID, tpl.id)
             obj.put(KEY_TEMPLATE_NAME, tpl.name)
             obj.put(KEY_FIELDS, fieldsToJson(tpl.fields))
+            if (tpl.disabledFields.isNotEmpty()) {
+                obj.put(KEY_DISABLED_FIELDS, disabledToJson(tpl.disabledFields))
+            }
             templatesArr.put(obj)
         }
         root.put(KEY_TEMPLATES, templatesArr)
@@ -120,6 +127,12 @@ class BackupRepository @Inject constructor(
         // 仅导出非空字段，减小体积。
         fields.forEach { (k, v) -> if (v.isNotBlank()) obj.put(k, v) }
         return obj
+    }
+
+    private fun disabledToJson(disabled: Set<String>): org.json.JSONArray {
+        val arr = org.json.JSONArray()
+        disabled.sorted().forEach { arr.put(it) }
+        return arr
     }
 
     // ---------------------------------------------------------------------
@@ -183,6 +196,7 @@ class BackupRepository @Inject constructor(
                     nativeHookEnabled = obj.optBoolean(KEY_NATIVE_HOOK, false),
                     injectMode = InjectMode.fromStorage(obj.optString(KEY_INJECT_MODE, "")),
                     fields = jsonToFields(obj.optJSONObject(KEY_FIELDS)),
+                    disabledFields = jsonToDisabledFields(obj.optJSONArray(KEY_DISABLED_FIELDS)),
                 )
                 runCatching { configRepository.writeAppConfig(pkg, config) }
                     .onSuccess { restoredApps++ }
@@ -200,6 +214,7 @@ class BackupRepository @Inject constructor(
                     id = id,
                     name = obj.optString(KEY_TEMPLATE_NAME, ""),
                     fields = jsonToFields(obj.optJSONObject(KEY_FIELDS)),
+                    disabledFields = jsonToDisabledFields(obj.optJSONArray(KEY_DISABLED_FIELDS)),
                 )
                 runCatching { configRepository.importTemplate(detail) }
                     .onSuccess { restoredTemplates++ }
@@ -224,6 +239,17 @@ class BackupRepository @Inject constructor(
                 val value = obj.optString(key, "")
                 if (value.isNotBlank()) result[key] = value
             }
+        }
+        return result
+    }
+
+    private fun jsonToDisabledFields(arr: org.json.JSONArray?): Set<String> {
+        if (arr == null) return emptySet()
+        val validKeys = FieldKeys.fieldEntries.map { it.first }.toSet()
+        val result = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val key = arr.optString(i, "")
+            if (key in validKeys) result.add(key)
         }
         return result
     }

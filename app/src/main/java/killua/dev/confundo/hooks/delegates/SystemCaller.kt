@@ -3,7 +3,9 @@ package killua.dev.confundo.hooks.delegates
 import android.os.Binder
 import com.highcapable.yukihookapi.hook.log.YLog
 import com.highcapable.yukihookapi.hook.param.PackageParam
+import killua.dev.confundo.data.DisabledFieldsCodec
 import killua.dev.confundo.data.InjectMode
+import killua.dev.confundo.hooks.readEffectiveFields
 import killua.dev.confundo.ui.pages.home.FieldKeys
 import java.util.concurrent.ConcurrentHashMap
 
@@ -26,9 +28,7 @@ internal object SystemCaller {
             )
             if (!enabled || mode != InjectMode.SYSTEM_SERVER) continue
 
-            return FieldKeys.fieldEntries.associate { (key, _) ->
-                key to runCatching { p.getString(key, "") }.getOrDefault("")
-            }
+            return readEffectiveFields(pkg)
         }
         return null
     }
@@ -44,6 +44,10 @@ internal object SystemCaller {
         for (pkg in packages) {
             val p = prefs(pkg)
             if (!runCatching { p.getBoolean(FieldKeys.ENABLED, false) }.getOrDefault(false)) continue
+            val disabled = DisabledFieldsCodec.decode(
+                runCatching { p.getString(FieldKeys.DISABLED_FIELDS, "") }.getOrDefault("")
+            )
+            if (FieldKeys.DEVICE_NAME in disabled) continue
             val name = runCatching { p.getString(FieldKeys.DEVICE_NAME, "") }.getOrDefault("")
             if (name.isNotBlank()) return name
         }
