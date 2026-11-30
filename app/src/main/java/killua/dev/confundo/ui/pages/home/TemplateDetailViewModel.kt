@@ -12,6 +12,8 @@ import killua.dev.arsenal.core.overlay.OverlayController
 import killua.dev.arsenal.navigation.Navigator
 import killua.dev.confundo.R
 import killua.dev.confundo.data.ConfigRepository
+import killua.dev.confundo.data.FieldCatalog
+import killua.dev.confundo.data.FieldState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -24,13 +26,22 @@ data class TemplateDetailUiState(
     val templateId: String = "",
     val name: String = "",
     val fields: Map<String, String> = emptyMap(),
+    val fieldStates: Map<String, FieldState> = emptyMap(),
+    val selectedKeys: Set<String> = emptySet(),
     val isNew: Boolean = false,
-) : UiState
+) : UiState {
+    val allSelected: Boolean
+        get() = FieldCatalog.specs.isNotEmpty() && FieldCatalog.specs.all { it.key in selectedKeys }
+}
 
 sealed interface TemplateDetailIntent : UiIntent {
     data class Load(val templateId: String) : TemplateDetailIntent
     data class SetName(val name: String) : TemplateDetailIntent
     data class UpdateField(val key: String, val value: String) : TemplateDetailIntent
+    data class ToggleSelectField(val key: String) : TemplateDetailIntent
+    data object ClearFieldSelection : TemplateDetailIntent
+    data object ToggleSelectAllFields : TemplateDetailIntent
+    data class BatchSetFieldsDisabled(val disabled: Boolean) : TemplateDetailIntent
     data object RandomFill : TemplateDetailIntent
     data object Back : TemplateDetailIntent
 }
@@ -58,6 +69,10 @@ class TemplateDetailViewModel @Inject constructor(
             is TemplateDetailIntent.Load -> load(intent.templateId)
             is TemplateDetailIntent.SetName -> setName(intent.name)
             is TemplateDetailIntent.UpdateField -> updateField(intent.key, intent.value)
+            is TemplateDetailIntent.ToggleSelectField -> toggleSelectField(intent.key)
+            TemplateDetailIntent.ClearFieldSelection -> setState { copy(selectedKeys = emptySet()) }
+            TemplateDetailIntent.ToggleSelectAllFields -> toggleSelectAllFields()
+            is TemplateDetailIntent.BatchSetFieldsDisabled -> batchSetFieldsDisabled(intent.disabled)
             TemplateDetailIntent.RandomFill -> randomFill()
             TemplateDetailIntent.Back -> navigator.navigateUp()
         }
@@ -73,6 +88,7 @@ class TemplateDetailViewModel @Inject constructor(
                     templateId = NEW_ID,
                     name = "",
                     fields = emptyMap(),
+                    fieldStates = repository.emptyFieldStates(),
                     isNew = true,
                 )
             }
@@ -91,10 +107,30 @@ class TemplateDetailViewModel @Inject constructor(
                         templateId = id,
                         name = detail.name,
                         fields = detail.fields,
+                        fieldStates = detail.fieldStates,
                         isNew = false,
                     )
                 }
             }
+        }
+    }
+
+    private fun toggleSelectField(key: String) {
+        setState {
+            copy(selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key)
+        }
+    }
+
+    private fun toggleSelectAllFields() {
+        val allKeys = FieldCatalog.specs.map { it.key }
+        setState {
+            copy(
+                selectedKeys = if (allKeys.isNotEmpty() && allKeys.all { it in selectedKeys }) {
+                    emptySet()
+                } else {
+                    allKeys.toSet()
+                },
+            )
         }
     }
 
@@ -117,8 +153,24 @@ class TemplateDetailViewModel @Inject constructor(
         repository.updateTemplateField(id, key, value)
     }
 
+    private suspend fun batchSetFieldsDisabled(disabled: Boolean) {
+        val keys = currentState.selectedKeys.toList()
+        setState { copy(selectedKeys = emptySet()) }
+        if (keys.isEmpty()) return
+
+        val id = ensureCreated(currentState.name.ifEmpty { context.getString(R.string.template_new) })
+        val result = repository.setTemplateFieldsDisabled(id, keys, disabled)
+        val message = when {
+            disabled -> context.getString(R.string.feedback_fields_disabled, result.affectedCount)
+            result.blockedByGlobalTime ->
+                context.getString(R.string.feedback_fields_enabled_with_time_locked, result.affectedCount)
+            else -> context.getString(R.string.feedback_fields_enabled, result.affectedCount)
+        }
+        overlay.snackbar(message)
+    }
+
     private suspend fun randomFill() {
-        val id = ensureCreated(currentState.name.ifEmpty { "新模版" })
+        val id = ensureCreated(currentState.name.ifEmpty { context.getString(R.string.template_new) })
         repository.randomFillTemplate(id)
         overlay.snackbar(context.getString(R.string.random_fill_done))
     }

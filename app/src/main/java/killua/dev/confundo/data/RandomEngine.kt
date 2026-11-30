@@ -83,8 +83,8 @@ object RandomEngine {
         val vendorPatchUtcSeconds = buildUtcSeconds - randomInt(0, 90) * SECONDS_PER_DAY
         val batteryStatus = BatteryStatus.entries.securePick()
         val batteryPlugged = when (batteryStatus) {
-            BatteryStatus.CHARGING, BatteryStatus.FULL -> BatteryPlugged.entries.securePick()
-            else -> null
+            BatteryStatus.CHARGING, BatteryStatus.FULL -> BatteryPlugged.chargingEntries.securePick()
+            BatteryStatus.DISCHARGING, BatteryStatus.NOT_CHARGING -> BatteryPlugged.UNPLUGGED
         }
 
         // 版本随机化：严格落在 [本机真实值, 上限] 区间内，绝不低于本机真实值，也不超过上限。
@@ -123,6 +123,7 @@ object RandomEngine {
             put(FieldKeys.WIFI_BSSID, generateMac())
             put(FieldKeys.WIFI_SSID, "WIFI-${randomAlphaNum(4).uppercase()}")
             put(FieldKeys.WIFI_MAC, generateMac())
+            put(FieldKeys.HIDE_VPN, "true")
 
             put(FieldKeys.TIMEZONE, timezonesByCountry[country] ?: "Asia/Shanghai")
             put(FieldKeys.ANDROID_VERSION, androidVersion.toString())
@@ -160,7 +161,7 @@ object RandomEngine {
 
             put(FieldKeys.BATTERY, "${batteryCapacities.securePick()} mAh")
             put(FieldKeys.BATTERY_STATUS, batteryStatus.storage)
-            put(FieldKeys.BATTERY_PLUGGED, batteryPlugged?.storage.orEmpty())
+            put(FieldKeys.BATTERY_PLUGGED, batteryPlugged.storage)
             put(FieldKeys.BATTERY_VOLTAGE, randomInt(3700, 4400).toString())
             put(FieldKeys.BATTERY_TEMPERATURE, randomInt(230, 360).toString()) // 23.0~36.0°C
             put(FieldKeys.BATTERY_HEALTH, BatteryHealth.GOOD.storage)
@@ -169,14 +170,12 @@ object RandomEngine {
             put(FieldKeys.BATTERY_TECHNOLOGY, batteryTechs.securePick())
 
             val now = nowMs
-            put(
-                FieldKeys.ACTIVATION_TIME,
-                if (includeActivationTime) (now - daysMs(randomInt(30, 720))).toString() else "",
-            )
-            put(
-                FieldKeys.BOOT_TIME,
-                if (includeBootTime) (now - hoursMs(randomInt(1, 2400))).toString() else "",
-            )
+            if (includeActivationTime) {
+                put(FieldKeys.ACTIVATION_TIME, (now - daysMs(randomInt(30, 720))).toString())
+            }
+            if (includeBootTime) {
+                put(FieldKeys.BOOT_TIME, (now - hoursMs(randomInt(1, 2400))).toString())
+            }
             put(FieldKeys.IS_24H, tf())
 
             // Google 服务

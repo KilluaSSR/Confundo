@@ -58,9 +58,7 @@ object HookEntry : IYukiHookXposedInit {
             )
             if (injectMode == InjectMode.SYSTEM_SERVER) return@loadApp
 
-            val fields = FieldKeys.fieldEntries.associate { (key, _) ->
-                key to runCatching { prefs(pkg).getString(key, "") }.getOrDefault("")
-            }
+            val fields = readEffectiveFields(pkg)
             val normalizedFields = normalizeSdkFloor(fields)
 
             // 全空则整体放行真实值。

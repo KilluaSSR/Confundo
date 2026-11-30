@@ -20,11 +20,13 @@ enum class BatteryStatus(val storage: String, val androidValue: Int) {
 
 /** 电源连接类型。 */
 enum class BatteryPlugged(val storage: String, val androidValue: Int) {
+    UNPLUGGED("unplugged", 0),
     AC("ac", BatteryManager.BATTERY_PLUGGED_AC),
     USB("usb", BatteryManager.BATTERY_PLUGGED_USB),
     WIRELESS("wireless", BatteryManager.BATTERY_PLUGGED_WIRELESS);
 
     companion object {
+        val chargingEntries: List<BatteryPlugged> = listOf(AC, USB, WIRELESS)
         fun options() = entries.map { it.storage }
         fun from(value: String?): BatteryPlugged? =
             entries.firstOrNull { it.storage.equals(value, ignoreCase = true) }

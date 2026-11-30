@@ -1,32 +1,49 @@
 package killua.dev.confundo.ui.pages.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingToolbarDefaults.vibrantFloatingToolbarColors
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -36,6 +53,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +62,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -61,6 +82,7 @@ import killua.dev.arsenal.navigation.annotation.NavDestination
 import killua.dev.confundo.R
 import killua.dev.confundo.data.FieldCatalog
 import killua.dev.confundo.data.FieldSpec
+import killua.dev.confundo.data.FieldState
 import killua.dev.confundo.data.InjectMode
 import killua.dev.confundo.data.SystemServerFields
 import killua.dev.confundo.ui.components.FieldInputDialog
@@ -97,15 +119,17 @@ fun AppDetailPage(backStackEntry: NavBackStackEntry) {
     val viewModel: AppDetailViewModel = hiltViewModel()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val pkg = backStackEntry.arguments?.getString("pkg") ?: ""
+    val selecting = state.selectedKeys.isNotEmpty()
 
     LaunchedEffect(pkg) { viewModel.dispatch(AppDetailIntent.Load(pkg)) }
-
+    BackHandler(selecting) { viewModel.dispatch(AppDetailIntent.ClearFieldSelection) }
 
     var editingSpec by remember { mutableStateOf<FieldSpec?>(null) }
     var editingTitle by remember { mutableStateOf("") }
     var editingValue by remember { mutableStateOf("") }
 
-    ArsenalDetailScaffold(backContentDescription = stringResource(R.string.cd_back), 
+    ArsenalDetailScaffold(
+        backContentDescription = stringResource(R.string.cd_back),
         title = state.appName.ifEmpty { pkg },
         onBack = { viewModel.dispatch(AppDetailIntent.Back) },
         actions = {
@@ -256,18 +280,22 @@ fun AppDetailPage(backStackEntry: NavBackStackEntry) {
                                         title = stringResource(category.titleRes),
                                         rows = specs.map { spec ->
                                             { slot ->
-                                                val title = stringResource(spec.labelRes)
-                                                SettingsItem(
-                                                    title = title,
-                                                    value = state.fields[spec.key] ?: "",
-                                                    onClick = {
-                                                        editingSpec = spec
-                                                        editingTitle = title
-                                                        editingValue = state.fields[spec.key] ?: ""
-                                                    },
+                                                SpoofFieldRow(
+                                                    spec = spec,
+                                                    fieldState = state.fieldStates[spec.key] ?: FieldState.Unset,
+                                                    selecting = selecting,
+                                                    selected = spec.key in state.selectedKeys,
                                                     enabled = state.enabled,
                                                     shape = slot.shape,
-                                                    containerColor = slot.color,
+                                                    defaultContainerColor = slot.color,
+                                                    onEdit = { s, title, initial ->
+                                                        editingSpec = s
+                                                        editingTitle = title
+                                                        editingValue = initial
+                                                    },
+                                                    onToggleSelect = { key ->
+                                                        viewModel.dispatch(AppDetailIntent.ToggleSelectField(key))
+                                                    },
                                                 )
                                             }
                                         },
@@ -276,9 +304,41 @@ fun AppDetailPage(backStackEntry: NavBackStackEntry) {
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(if (selecting) 96.dp else 16.dp))
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = selecting,
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessLow,
+                    ),
+                ) { it } + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
+                exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                ) { it } + fadeOut(spring(stiffness = Spring.StiffnessMedium)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+            ) {
+                FieldSelectionToolbar(
+                    selectedCount = state.selectedKeys.size,
+                    allSelected = state.allVisibleSelected,
+                    onExit = { viewModel.dispatch(AppDetailIntent.ClearFieldSelection) },
+                    onToggleSelectAll = { viewModel.dispatch(AppDetailIntent.ToggleSelectAllFields) },
+                    onEnableSelected = {
+                        viewModel.dispatch(AppDetailIntent.BatchSetFieldsDisabled(disabled = false))
+                    },
+                    onDisableSelected = {
+                        viewModel.dispatch(AppDetailIntent.BatchSetFieldsDisabled(disabled = true))
+                    },
+                )
             }
         }
     }
@@ -292,6 +352,123 @@ fun AppDetailPage(backStackEntry: NavBackStackEntry) {
             editingSpec = null
         },
         onDismiss = { editingSpec = null }
+    )
+}
+
+@Composable
+internal fun SpoofFieldRow(
+    spec: FieldSpec,
+    fieldState: FieldState,
+    selecting: Boolean,
+    selected: Boolean,
+    enabled: Boolean,
+    shape: Shape,
+    defaultContainerColor: Color,
+    onEdit: (FieldSpec, title: String, initialValue: String) -> Unit,
+    onToggleSelect: (String) -> Unit,
+) {
+    val title = stringResource(spec.labelRes)
+    val displayValue = when (fieldState) {
+        is FieldState.Active -> fieldState.value
+        FieldState.Unset -> stringResource(R.string.field_state_unset)
+        FieldState.Disabled -> stringResource(R.string.field_state_disabled)
+    }
+    val isDisabledState = fieldState is FieldState.Disabled
+    SettingsItem(
+        title = title,
+        value = displayValue,
+        onClick = {
+            if (selecting) {
+                onToggleSelect(spec.key)
+            } else if (!isDisabledState) {
+                val initial = (fieldState as? FieldState.Active)?.value.orEmpty()
+                onEdit(spec, title, initial)
+            }
+        },
+        onLongClick = { onToggleSelect(spec.key) },
+        enabled = enabled,
+        shape = shape,
+        containerColor = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            defaultContainerColor
+        },
+        modifier = if (isDisabledState && !selected) Modifier.alpha(0.55f) else Modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun FieldSelectionToolbar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onExit: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onEnableSelected: () -> Unit,
+    onDisableSelected: () -> Unit,
+) {
+    HorizontalFloatingToolbar(
+        modifier = Modifier.padding(bottom = 16.dp),
+        expanded = true,
+        colors = vibrantFloatingToolbarColors(),
+        content = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .wrapContentWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                FilledIconButton(
+                    onClick = onExit,
+                    shapes = IconButtonDefaults.shapes(),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = contentColorFor(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    ),
+                ) {
+                    Icon(Icons.Filled.Close, stringResource(R.string.toolbar_deselect_all))
+                }
+                FilledIconButton(
+                    onClick = onToggleSelectAll,
+                    shapes = IconButtonDefaults.shapes(),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = contentColorFor(MaterialTheme.colorScheme.primaryContainer),
+                    ),
+                ) {
+                    Icon(
+                        if (allSelected) Icons.Filled.Deselect else Icons.Filled.SelectAll,
+                        stringResource(R.string.toolbar_select_all),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.toolbar_selected_count, selectedCount),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+                FilledTonalButton(
+                    onClick = onEnableSelected,
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = contentColorFor(MaterialTheme.colorScheme.tertiaryContainer),
+                    ),
+                ) {
+                    Text(stringResource(R.string.field_action_enable))
+                }
+                FilledTonalButton(
+                    onClick = onDisableSelected,
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = contentColorFor(MaterialTheme.colorScheme.secondaryContainer),
+                    ),
+                ) {
+                    Text(stringResource(R.string.field_action_disable))
+                }
+            }
+        },
     )
 }
 

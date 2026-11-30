@@ -13,7 +13,10 @@ import killua.dev.arsenal.navigation.Navigator
 import killua.dev.arsenal.navigation.generated.GeneratedRoutes
 import killua.dev.confundo.R
 import killua.dev.confundo.data.ConfigRepository
+import killua.dev.confundo.data.FieldCatalog
+import killua.dev.confundo.data.FieldState
 import killua.dev.confundo.data.InjectMode
+import killua.dev.confundo.data.SystemServerFields
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,7 +34,22 @@ data class AppDetailUiState(
     val nativeHookEnabled: Boolean = false,
     val injectMode: InjectMode = InjectMode.IN_APP,
     val fields: Map<String, String> = emptyMap(),
-) : UiState
+    val fieldStates: Map<String, FieldState> = emptyMap(),
+    val selectedKeys: Set<String> = emptySet(),
+) : UiState {
+    val visibleFieldKeys: List<String>
+        get() = if (injectMode == InjectMode.SYSTEM_SERVER) {
+            FieldCatalog.specs.filter { SystemServerFields.supports(it.key) }.map { it.key }
+        } else {
+            FieldCatalog.specs.map { it.key }
+        }
+
+    val allVisibleSelected: Boolean
+        get() {
+            val keys = visibleFieldKeys
+            return keys.isNotEmpty() && keys.all { it in selectedKeys }
+        }
+}
 
 sealed interface AppDetailIntent : UiIntent {
     data class Load(val pkg: String) : AppDetailIntent
@@ -40,6 +58,10 @@ sealed interface AppDetailIntent : UiIntent {
     data class SetNativeHook(val enabled: Boolean) : AppDetailIntent
     data class SetInjectMode(val mode: InjectMode) : AppDetailIntent
     data class UpdateField(val key: String, val value: String) : AppDetailIntent
+    data class ToggleSelectField(val key: String) : AppDetailIntent
+    data object ClearFieldSelection : AppDetailIntent
+    data object ToggleSelectAllFields : AppDetailIntent
+    data class BatchSetFieldsDisabled(val disabled: Boolean) : AppDetailIntent
     data object RandomFill : AppDetailIntent
     data object Back : AppDetailIntent
     data object OpenCopySource : AppDetailIntent
@@ -60,11 +82,21 @@ class AppDetailViewModel @Inject constructor(
     override suspend fun handleIntent(intent: AppDetailIntent) {
         when (intent) {
             is AppDetailIntent.Load -> load(intent.pkg)
-            is AppDetailIntent.SetEnabled -> repository.setEnabled(currentState.packageName, intent.enabled)
+            is AppDetailIntent.SetEnabled -> {
+                if (!intent.enabled) setState { copy(selectedKeys = emptySet()) }
+                repository.setEnabled(currentState.packageName, intent.enabled)
+            }
             is AppDetailIntent.SetAutoReset -> repository.setAutoReset(currentState.packageName, intent.autoReset)
             is AppDetailIntent.SetNativeHook -> repository.setAppNativeHook(currentState.packageName, intent.enabled)
-            is AppDetailIntent.SetInjectMode -> repository.setInjectMode(currentState.packageName, intent.mode)
+            is AppDetailIntent.SetInjectMode -> {
+                setState { copy(selectedKeys = emptySet()) }
+                repository.setInjectMode(currentState.packageName, intent.mode)
+            }
             is AppDetailIntent.UpdateField -> repository.updateField(currentState.packageName, intent.key, intent.value)
+            is AppDetailIntent.ToggleSelectField -> toggleSelectField(intent.key)
+            AppDetailIntent.ClearFieldSelection -> setState { copy(selectedKeys = emptySet()) }
+            AppDetailIntent.ToggleSelectAllFields -> toggleSelectAllFields()
+            is AppDetailIntent.BatchSetFieldsDisabled -> batchSetFieldsDisabled(intent.disabled)
             AppDetailIntent.RandomFill -> {
                 repository.randomFill(currentState.packageName)
                 overlay.snackbar(context.getString(R.string.random_fill_done))
@@ -72,6 +104,40 @@ class AppDetailViewModel @Inject constructor(
             AppDetailIntent.Back -> navigator.navigateUp()
             AppDetailIntent.OpenCopySource -> navigator.navigate(GeneratedRoutes.copySourcePage(currentState.packageName))
         }
+    }
+
+    private fun toggleSelectField(key: String) {
+        setState {
+            copy(selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key)
+        }
+    }
+
+    private fun toggleSelectAllFields() {
+        val visible = currentState.visibleFieldKeys
+        setState {
+            copy(
+                selectedKeys = if (visible.isNotEmpty() && visible.all { it in selectedKeys }) {
+                    emptySet()
+                } else {
+                    visible.toSet()
+                },
+            )
+        }
+    }
+
+    private suspend fun batchSetFieldsDisabled(disabled: Boolean) {
+        val keys = currentState.selectedKeys.toList()
+        setState { copy(selectedKeys = emptySet()) }
+        if (keys.isEmpty()) return
+
+        val result = repository.setFieldsDisabled(currentState.packageName, keys, disabled)
+        val message = when {
+            disabled -> context.getString(R.string.feedback_fields_disabled, result.affectedCount)
+            result.blockedByGlobalTime ->
+                context.getString(R.string.feedback_fields_enabled_with_time_locked, result.affectedCount)
+            else -> context.getString(R.string.feedback_fields_enabled, result.affectedCount)
+        }
+        overlay.snackbar(message)
     }
 
     private suspend fun load(pkg: String) {
@@ -99,6 +165,7 @@ class AppDetailViewModel @Inject constructor(
                         nativeHookEnabled = cfg.nativeHookEnabled,
                         injectMode = cfg.injectMode,
                         fields = cfg.fields,
+                        fieldStates = cfg.fieldStates,
                     )
                 }
             }

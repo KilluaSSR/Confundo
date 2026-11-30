@@ -216,10 +216,16 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun applyToAll() {
         val current = currentState
-        val targets = current.apps.filter { app ->
-            !app.isSpoofingEnabled && (!app.isSystemApp || current.showSystemApps)
+        val scopeApps = current.apps.filter { app ->
+            !app.isSystemApp || current.showSystemApps
         }
-        targets.forEach { repository.applyRandom(it.packageName, autoReset = false) }
+        scopeApps.forEach { app ->
+            if (!app.isSpoofingEnabled) {
+                repository.applyRandom(app.packageName, autoReset = false)
+            } else {
+                repository.fillUnsetFields(app.packageName)
+            }
+        }
         notify(context.getString(R.string.apply_all_done))
     }
 
