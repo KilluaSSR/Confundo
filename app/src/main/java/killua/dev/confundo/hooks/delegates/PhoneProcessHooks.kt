@@ -1,5 +1,6 @@
 package killua.dev.confundo.hooks.delegates
 
+import android.os.Bundle
 import com.highcapable.yukihookapi.hook.param.PackageParam
 import killua.dev.confundo.hooks.HookDelegate
 import killua.dev.confundo.hooks.spoof
@@ -42,6 +43,56 @@ object PhoneProcessHooks : HookDelegate {
                                 val caller = with(SystemCaller) { param.callerFields() } ?: return@afterHook
                                 resolve(caller, fieldKey)?.let { result = it }
                             }
+                        }
+                    }
+                }
+
+                runCatching {
+                    injectMember {
+                        method { name = "getAllCellInfo" }.all()
+                        afterHook {
+                            if (hasThrowable == true) return@afterHook
+                            val caller = with(SystemCaller) { param.callerFields() } ?: return@afterHook
+                            if (caller.spoof(FieldKeys.CELL_INFO) == null) return@afterHook
+                            val list = WirelessAndPeripheralHooks.buildSyntheticCellInfoList(caller)
+                            result = SystemServerHooks.wrapListForReturnType(list, method.returnType)
+                        }
+                    }
+                }
+
+                runCatching {
+                    injectMember {
+                        method { name = "getCellLocation" }.all()
+                        afterHook {
+                            if (hasThrowable == true) return@afterHook
+                            val caller = with(SystemCaller) { param.callerFields() } ?: return@afterHook
+                            if (caller.spoof(FieldKeys.CELL_INFO) == null) return@afterHook
+                            val retName = method.returnType.name
+                            when {
+                                retName.contains("CellIdentity") -> {
+                                    WirelessAndPeripheralHooks.buildSyntheticCellIdentityLte(caller)
+                                        ?.let { result = it }
+                                }
+                                method.returnType == Bundle::class.java -> {
+                                    WirelessAndPeripheralHooks.buildLegacyCellLocationBundle(caller)
+                                        ?.let { result = it }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                runCatching {
+                    injectMember {
+                        method { name = "getNeighboringCellInfo" }.all()
+                        afterHook {
+                            if (hasThrowable == true) return@afterHook
+                            val caller = with(SystemCaller) { param.callerFields() } ?: return@afterHook
+                            if (caller.spoof(FieldKeys.CELL_INFO) == null) return@afterHook
+                            result = SystemServerHooks.wrapListForReturnType(
+                                emptyList<Any>(),
+                                method.returnType,
+                            )
                         }
                     }
                 }

@@ -40,6 +40,51 @@ object SettingsBindings {
             configRepository.setNativeHookEnabled(enabled)
         }
 
+    /** 阻止用户/系统应用读取相册 Metadata 开关 → SP（Hook 进程读取 confundo_global）。 */
+    @Provides
+    @IntoSet
+    fun blockAlbumMetadataUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockAlbumMetadataUser) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_ALBUM_METADATA_USER, enabled)
+        }
+
+    @Provides
+    @IntoSet
+    fun blockAlbumMetadataSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockAlbumMetadataSystem) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_ALBUM_METADATA_SYSTEM, enabled)
+        }
+
+    /** 阻止用户/系统应用读取重力传感器开关 → SP（Hook 进程读取 confundo_global）。 */
+    @Provides
+    @IntoSet
+    fun blockGravitySensorUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockGravitySensorUser) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_GRAVITY_SENSOR_USER, enabled)
+        }
+
+    @Provides
+    @IntoSet
+    fun blockGravitySensorSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockGravitySensorSystem) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_GRAVITY_SENSOR_SYSTEM, enabled)
+        }
+
+    /** 阻止用户/系统应用读取地磁传感器开关 → SP（Hook 进程读取 confundo_global）。 */
+    @Provides
+    @IntoSet
+    fun blockMagneticSensorUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockMagneticSensorUser) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_MAGNETIC_SENSOR_USER, enabled)
+        }
+
+    @Provides
+    @IntoSet
+    fun blockMagneticSensorSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockMagneticSensorSystem) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_MAGNETIC_SENSOR_SYSTEM, enabled)
+        }
+
     /** 开机激活时间开关 → SP（关闭时全应用该字段强制 Disabled，Hook 进程与 UI 同步生效）。 */
     @Provides
     @IntoSet

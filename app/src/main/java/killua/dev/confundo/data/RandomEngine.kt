@@ -87,7 +87,7 @@ object RandomEngine {
             BatteryStatus.DISCHARGING, BatteryStatus.NOT_CHARGING -> BatteryPlugged.UNPLUGGED
         }
 
-        // 版本随机化：严格落在 [本机真实值, 上限] 区间内，绝不低于本机真实值，也不超过上限。
+        // 版本随机化：落在 [本机真实值, 上限] 区间内，绝不低于本机真实值，也不超过上限。
         val realSdk = Build.VERSION.SDK_INT
         val realCores = Runtime.getRuntime().availableProcessors()
         val cpuCores = if (p.cpuCores == realCores) {
@@ -111,6 +111,9 @@ object RandomEngine {
             put(FieldKeys.IMEI, generateImei())
             put(FieldKeys.MEID, generateMeid())
             put(FieldKeys.IMSI, generateImsi(op.numeric))
+            put(FieldKeys.OAID, UUID.randomUUID().toString())
+            put(FieldKeys.VAID, randomHex(16))
+            put(FieldKeys.AAID, UUID.randomUUID().toString())
             put(FieldKeys.DRM_ID, randomHex(32))
             put(FieldKeys.DRM_SECURITY_LEVEL, DrmSecurityLevel.entries.securePick().storage)
 
@@ -123,6 +126,9 @@ object RandomEngine {
             put(FieldKeys.WIFI_BSSID, generateMac())
             put(FieldKeys.WIFI_SSID, "WIFI-${randomAlphaNum(4).uppercase()}")
             put(FieldKeys.WIFI_MAC, generateMac())
+            put(FieldKeys.WIFI_SCAN_RESULTS, generateWifiScanResults())
+            put(FieldKeys.CELL_INFO, generateCellInfo())
+            put(FieldKeys.BLUETOOTH_SCAN, generateBluetoothScan())
             put(FieldKeys.HIDE_VPN, "true")
 
             put(FieldKeys.TIMEZONE, timezonesByCountry[country] ?: "Asia/Shanghai")
@@ -150,6 +156,9 @@ object RandomEngine {
             put(FieldKeys.VENDOR_SECURITY_PATCH, formatPatchDate(vendorPatchUtcSeconds))
             put(FieldKeys.BUILD_DATE, formatBuildDate(buildUtcSeconds, buildTimeZone(p.brand)))
             put(FieldKeys.BUILD_DATE_UTC, buildUtcSeconds.toString())
+            put(FieldKeys.DEV_OPTIONS_ENABLED, "false")
+            put(FieldKeys.ADB_ENABLED, "false")
+            put(FieldKeys.ADB_WIFI_ENABLED, "false")
 
             put(FieldKeys.RAM, "$ramGb GB")
             put(FieldKeys.CPU_CORES, cpuCores.toString())
@@ -158,6 +167,8 @@ object RandomEngine {
             put(FieldKeys.STORAGE, "$romGb GB")
             put(FieldKeys.STORAGE_USED_PERCENT, randomInt(25, 85).toString())
             put(FieldKeys.MAX_REFRESH_RATE, "$refresh Hz")
+            put(FieldKeys.INPUT_DEVICES, generateInputDevices(p.brand))
+            put(FieldKeys.AUDIO_DEVICES, p.model)
 
             put(FieldKeys.BATTERY, "${batteryCapacities.securePick()} mAh")
             put(FieldKeys.BATTERY_STATUS, batteryStatus.storage)
@@ -187,6 +198,8 @@ object RandomEngine {
             put(FieldKeys.GL_RENDERER, p.glRenderer)
             put(FieldKeys.GL_VENDOR, p.glVendor)
             put(FieldKeys.SENSOR_VENDOR, p.sensorVendor)
+            put(FieldKeys.STEP_COUNT, randomInt(0, 30000).toString())
+            put(FieldKeys.BAROMETER, String.format(Locale.US, "%.2f hPa", 965.0 + rng.nextDouble() * 60.0))
 
             put(FieldKeys.ACCESSIBILITY_SERVICE_COUNT, randomInt(0, 5).toString())
             put(FieldKeys.ACCESSIBILITY_ENABLED, tf())
@@ -298,6 +311,44 @@ object RandomEngine {
         val tail = IntArray(5) { rng.nextInt(256) }
         return (listOf(first) + tail.toList())
             .joinToString(":") { String.format(Locale.US, "%02x", it) }
+    }
+
+    private fun generateWifiScanResults(): String {
+        val prefixes = listOf("ChinaNet", "CMCC", "CU", "TP-LINK", "Xiaomi", "HUAWEI", "MERCURY", "ASUS")
+        return (1..randomInt(3, 5)).joinToString(";") {
+            val ssid = "${prefixes.securePick()}_${randomAlphaNum(4)}"
+            val bssid = generateMac()
+            val rssi = -randomInt(48, 86)
+            "$ssid|$bssid|$rssi"
+        }
+    }
+
+    private fun generateCellInfo(): String {
+        val tac = randomInt(1024, 61440)
+        val eci = randomInt(10_000_000, 260_000_000)
+        val pci = randomInt(0, 503)
+        return "$tac:$eci:$pci"
+    }
+
+    private fun generateBluetoothScan(): String {
+        val names = listOf("Galaxy Buds2", "AirPods Pro", "Buds4 Pro", "WF-1000XM5", "FreeBuds Pro", "Enco X2")
+        return "${names.securePick()}|${generateMac().uppercase(Locale.US)}"
+    }
+
+    private fun generateInputDevices(brand: String): String {
+        val (touchName, vidPid) = when (brand.lowercase(Locale.US)) {
+            "samsung" -> "sec_touchscreen" to "04e8:7001"
+            "google" -> "fts_ts" to "18d1:4ee1"
+            "xiaomi" -> "xiaomi-touch" to "2717:0380"
+            "oppo", "oneplus" -> "synaptics_tcm" to "06cb:0100"
+            "vivo" -> "goodix_ts" to "27c6:01f0"
+            else -> listOf(
+                "fts_ts" to "0ded:0102",
+                "goodix_ts" to "27c6:0111",
+                "synaptics_tcm" to "06cb:0100",
+            ).securePick()
+        }
+        return "$touchName|$vidPid|${randomHex(40)};gpio-keys|0001:0001|${randomHex(40)}"
     }
 
     private fun luhnCheckDigit(body: String): Int {

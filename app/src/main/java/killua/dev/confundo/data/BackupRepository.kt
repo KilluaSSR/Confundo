@@ -48,6 +48,15 @@ class BackupRepository @Inject constructor(
         private const val KEY_DYNAMIC_COLOR = "dynamicColor"
         private const val KEY_RANDOMIZE_ACTIVATION = "randomizeActivationTime"
         private const val KEY_RANDOMIZE_BOOT = "randomizeBootTime"
+        private const val KEY_BLOCK_ALBUM_METADATA_USER = "blockAlbumMetadataUser"
+        private const val KEY_BLOCK_ALBUM_METADATA_SYSTEM = "blockAlbumMetadataSystem"
+        private const val KEY_BLOCK_GRAVITY_SENSOR_USER = "blockGravitySensorUser"
+        private const val KEY_BLOCK_GRAVITY_SENSOR_SYSTEM = "blockGravitySensorSystem"
+        private const val KEY_BLOCK_MAGNETIC_SENSOR_USER = "blockMagneticSensorUser"
+        private const val KEY_BLOCK_MAGNETIC_SENSOR_SYSTEM = "blockMagneticSensorSystem"
+        private const val KEY_ALBUM_METADATA_EXCEPTIONS = "albumMetadataExceptions"
+        private const val KEY_GRAVITY_SENSOR_EXCEPTIONS = "gravitySensorExceptions"
+        private const val KEY_MAGNETIC_SENSOR_EXCEPTIONS = "magneticSensorExceptions"
     }
 
     /** 恢复结果，用于向用户反馈。 */
@@ -85,6 +94,24 @@ class BackupRepository @Inject constructor(
             put(KEY_DYNAMIC_COLOR, settingsStore.get(ConfundoSettings.dynamicColor))
             put(KEY_RANDOMIZE_ACTIVATION, settingsStore.get(ConfundoSettings.randomizeActivationTime))
             put(KEY_RANDOMIZE_BOOT, settingsStore.get(ConfundoSettings.randomizeBootTime))
+            put(KEY_BLOCK_ALBUM_METADATA_USER, settingsStore.get(ConfundoSettings.blockAlbumMetadataUser))
+            put(KEY_BLOCK_ALBUM_METADATA_SYSTEM, settingsStore.get(ConfundoSettings.blockAlbumMetadataSystem))
+            put(KEY_BLOCK_GRAVITY_SENSOR_USER, settingsStore.get(ConfundoSettings.blockGravitySensorUser))
+            put(KEY_BLOCK_GRAVITY_SENSOR_SYSTEM, settingsStore.get(ConfundoSettings.blockGravitySensorSystem))
+            put(KEY_BLOCK_MAGNETIC_SENSOR_USER, settingsStore.get(ConfundoSettings.blockMagneticSensorUser))
+            put(KEY_BLOCK_MAGNETIC_SENSOR_SYSTEM, settingsStore.get(ConfundoSettings.blockMagneticSensorSystem))
+            put(
+                KEY_ALBUM_METADATA_EXCEPTIONS,
+                disabledToJson(configRepository.getPrivacyExceptions(PrivacyFeature.ALBUM_METADATA)),
+            )
+            put(
+                KEY_GRAVITY_SENSOR_EXCEPTIONS,
+                disabledToJson(configRepository.getPrivacyExceptions(PrivacyFeature.GRAVITY_SENSOR)),
+            )
+            put(
+                KEY_MAGNETIC_SENSOR_EXCEPTIONS,
+                disabledToJson(configRepository.getPrivacyExceptions(PrivacyFeature.MAGNETIC_SENSOR)),
+            )
         }
         root.put(KEY_SETTINGS, settingsObj)
 
@@ -180,6 +207,29 @@ class BackupRepository @Inject constructor(
 
         // 恢复每个 App 的配置，跳过已卸载的应用
         val installed = configRepository.installedPackages()
+        root.optJSONObject(KEY_SETTINGS)?.let { obj ->
+            settingsStore.set(ConfundoSettings.blockAlbumMetadataUser, obj.optBoolean(KEY_BLOCK_ALBUM_METADATA_USER, false))
+            settingsStore.set(ConfundoSettings.blockAlbumMetadataSystem, obj.optBoolean(KEY_BLOCK_ALBUM_METADATA_SYSTEM, false))
+            settingsStore.set(ConfundoSettings.blockGravitySensorUser, obj.optBoolean(KEY_BLOCK_GRAVITY_SENSOR_USER, false))
+            settingsStore.set(ConfundoSettings.blockGravitySensorSystem, obj.optBoolean(KEY_BLOCK_GRAVITY_SENSOR_SYSTEM, false))
+            settingsStore.set(ConfundoSettings.blockMagneticSensorUser, obj.optBoolean(KEY_BLOCK_MAGNETIC_SENSOR_USER, false))
+            settingsStore.set(ConfundoSettings.blockMagneticSensorSystem, obj.optBoolean(KEY_BLOCK_MAGNETIC_SENSOR_SYSTEM, false))
+            obj.optJSONArray(KEY_ALBUM_METADATA_EXCEPTIONS)?.let { arr ->
+                val pkgs = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
+                    .filter { it in installed }.toSet()
+                configRepository.setPrivacyExceptions(PrivacyFeature.ALBUM_METADATA, pkgs)
+            }
+            obj.optJSONArray(KEY_GRAVITY_SENSOR_EXCEPTIONS)?.let { arr ->
+                val pkgs = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
+                    .filter { it in installed }.toSet()
+                configRepository.setPrivacyExceptions(PrivacyFeature.GRAVITY_SENSOR, pkgs)
+            }
+            obj.optJSONArray(KEY_MAGNETIC_SENSOR_EXCEPTIONS)?.let { arr ->
+                val pkgs = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
+                    .filter { it in installed }.toSet()
+                configRepository.setPrivacyExceptions(PrivacyFeature.MAGNETIC_SENSOR, pkgs)
+            }
+        }
         var restoredApps = 0
         var skippedApps = 0
         root.optJSONArray(KEY_APPS)?.let { arr ->

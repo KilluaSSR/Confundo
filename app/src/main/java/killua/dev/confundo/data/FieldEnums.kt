@@ -114,7 +114,21 @@ enum class SettingsKey(
     CAPTIONS(SettingsNamespace.GLOBAL, "captions_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.CAPTION_ENABLED),
     ACCESSIBILITY_SERVICES(SettingsNamespace.SECURE, "enabled_accessibility_services", killua.dev.confundo.ui.pages.home.FieldKeys.ACCESSIBILITY_SERVICE_COUNT),
     MONO_AUDIO(SettingsNamespace.SYSTEM, "master_mono", killua.dev.confundo.ui.pages.home.FieldKeys.MONO_AUDIO),
-    POWER_ENDS_CALL(SettingsNamespace.SECURE, "incall_power_button_behavior", killua.dev.confundo.ui.pages.home.FieldKeys.POWER_ENDS_CALL);
+    POWER_ENDS_CALL(SettingsNamespace.SECURE, "incall_power_button_behavior", killua.dev.confundo.ui.pages.home.FieldKeys.POWER_ENDS_CALL),
+    DEV_OPTIONS_GLOBAL(SettingsNamespace.GLOBAL, "development_settings_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.DEV_OPTIONS_ENABLED),
+    DEV_OPTIONS_SECURE(SettingsNamespace.SECURE, "development_settings_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.DEV_OPTIONS_ENABLED),
+    ADB_GLOBAL(SettingsNamespace.GLOBAL, "adb_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.ADB_ENABLED),
+    ADB_SECURE(SettingsNamespace.SECURE, "adb_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.ADB_ENABLED),
+    ADB_WIFI_GLOBAL(SettingsNamespace.GLOBAL, "adb_wifi_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.ADB_WIFI_ENABLED),
+    ADB_WIFI_SECURE(SettingsNamespace.SECURE, "adb_wifi_enabled", killua.dev.confundo.ui.pages.home.FieldKeys.ADB_WIFI_ENABLED),
+    HUAWEI_OAID_GLOBAL(SettingsNamespace.GLOBAL, "pps_oaid", killua.dev.confundo.ui.pages.home.FieldKeys.OAID),
+    HUAWEI_OAID_C_GLOBAL(SettingsNamespace.GLOBAL, "pps_oaid_c", killua.dev.confundo.ui.pages.home.FieldKeys.OAID),
+    HUAWEI_OAID_LIMIT_GLOBAL(SettingsNamespace.GLOBAL, "pps_track_limit", killua.dev.confundo.ui.pages.home.FieldKeys.OAID),
+    HONOR_OAID_GLOBAL(SettingsNamespace.GLOBAL, "oaid", killua.dev.confundo.ui.pages.home.FieldKeys.OAID),
+    HONOR_OAID_SECURE(SettingsNamespace.SECURE, "oaid", killua.dev.confundo.ui.pages.home.FieldKeys.OAID),
+    HONOR_OAID_LIMIT_GLOBAL(SettingsNamespace.GLOBAL, "oaid_limit_state", killua.dev.confundo.ui.pages.home.FieldKeys.OAID),
+    HONOR_OAID_LIMIT_SECURE(SettingsNamespace.SECURE, "oaid_limit_state", killua.dev.confundo.ui.pages.home.FieldKeys.OAID),
+    COOLOS_OAID_GLOBAL(SettingsNamespace.GLOBAL, "coolos.oaid", killua.dev.confundo.ui.pages.home.FieldKeys.OAID);
 
     companion object {
         fun forNamespace(ns: SettingsNamespace): Map<String, String> =

@@ -26,4 +26,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Confundo"
 include(":app")
-includeBuild("/Users/killuadev/Dev/Killua/ArsenalDevKit")
+includeBuild(
+    file("/Users/killuadev/Dev/Killua/ArsenalDevKit").takeIf { it.exists() }
+        ?: file("../ArsenalDevKit")
+)

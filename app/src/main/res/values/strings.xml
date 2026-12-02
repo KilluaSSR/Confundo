@@ -131,6 +131,9 @@
     <string name="detail_item_imei">IMEI</string>
     <string name="detail_item_meid">MEID</string>
     <string name="detail_item_imsi">IMSI</string>
+    <string name="detail_item_oaid">OAID</string>
+    <string name="detail_item_vaid">VAID</string>
+    <string name="detail_item_aaid">AAID</string>
     <string name="detail_item_google_ad_id">Google Advertising ID</string>
     <string name="dialog_confirm">确定</string>
     <string name="dialog_cancel">取消</string>
@@ -152,7 +155,17 @@
     <string name="detail_item_drm_security_level">DRM 安全级别 (L1/L3)</string>
     <string name="detail_item_wifi_ssid">Wifi SSID</string>
     <string name="detail_item_wifi_mac">Wifi MAC 地址</string>
+    <string name="detail_item_wifi_scan_results">周边 Wifi 扫描列表</string>
+    <string name="detail_item_cell_info">周边基站信息</string>
+    <string name="detail_item_bluetooth_scan">周边蓝牙设备</string>
     <string name="detail_item_hide_vpn">隐藏 VPN 开启状态</string>
+    <string name="detail_item_dev_options_enabled">开发者选项开关</string>
+    <string name="detail_item_adb_enabled">USB 调试开关</string>
+    <string name="detail_item_adb_wifi_enabled">无线调试开关</string>
+    <string name="detail_item_input_devices">输入外设指纹</string>
+    <string name="detail_item_audio_devices">音频硬件指纹</string>
+    <string name="detail_item_step_count">开机累计步数</string>
+    <string name="detail_item_barometer">气压计</string>
 
     <!-- Injection mode -->
     <string name="inject_mode_title">注入模式</string>
@@ -256,6 +269,24 @@
     <string name="settings_native_hook_title">启用 Native Hook</string>
     <string name="settings_native_hook_summary">在 Java 层之外叠加 Native 层伪装（拦截 __system_property_get、uname、build.prop / proc 直读、Vulkan 等）。</string>
     <string name="switch_native_hook">同时启用 Native Hook</string>
+
+    <!-- Other privacy protection -->
+    <string name="settings_other_privacy_title">其他隐私保护</string>
+    <string name="privacy_album_metadata_title">相册 Metadata</string>
+    <string name="privacy_block_album_metadata_user">阻止用户应用读取相册Metadata</string>
+    <string name="privacy_block_album_metadata_system">阻止系统应用读取相册Metadata</string>
+    <string name="privacy_gravity_sensor_title">重力传感器</string>
+    <string name="privacy_block_gravity_sensor_user">阻止用户应用读取重力传感器</string>
+    <string name="privacy_block_gravity_sensor_system">阻止系统应用读取重力传感器</string>
+    <string name="privacy_magnetic_sensor_title">地磁传感器</string>
+    <string name="privacy_block_magnetic_sensor_user">阻止用户应用读取地磁传感器</string>
+    <string name="privacy_block_magnetic_sensor_system">阻止系统应用读取地磁传感器</string>
+    <string name="privacy_exceptions_title">例外</string>
+    <string name="privacy_exceptions_empty">暂无例外应用</string>
+    <string name="privacy_add_apps_title">添加应用</string>
+    <string name="privacy_picker_empty">没有可添加的应用</string>
+    <string name="cd_remove_exception">移除</string>
+    <string name="cd_confirm_selection">完成选择</string>
 
     <!-- Backup & restore -->
     <string name="settings_backup_title">备份与恢复</string>

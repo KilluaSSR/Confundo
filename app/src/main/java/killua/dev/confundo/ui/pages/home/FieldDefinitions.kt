@@ -15,6 +15,16 @@ object FieldKeys {
     const val RANDOMIZE_ACTIVATION_TIME = "_randomize_activation_time"
     const val RANDOMIZE_BOOT_TIME = "_randomize_boot_time"
 
+    const val BLOCK_ALBUM_METADATA_USER = "_block_album_metadata_user"
+    const val BLOCK_ALBUM_METADATA_SYSTEM = "_block_album_metadata_system"
+    const val ALBUM_METADATA_EXCEPTIONS = "_album_metadata_exceptions"
+    const val BLOCK_GRAVITY_SENSOR_USER = "_block_gravity_sensor_user"
+    const val BLOCK_GRAVITY_SENSOR_SYSTEM = "_block_gravity_sensor_system"
+    const val GRAVITY_SENSOR_EXCEPTIONS = "_gravity_sensor_exceptions"
+    const val BLOCK_MAGNETIC_SENSOR_USER = "_block_magnetic_sensor_user"
+    const val BLOCK_MAGNETIC_SENSOR_SYSTEM = "_block_magnetic_sensor_system"
+    const val MAGNETIC_SENSOR_EXCEPTIONS = "_magnetic_sensor_exceptions"
+
     const val DEVICE_ID = "device_id"
     const val ANDROID_ID = "android_id"
     const val DEVICE_NAME = "device_name"
@@ -22,6 +32,9 @@ object FieldKeys {
     const val IMEI = "imei"
     const val MEID = "meid"
     const val IMSI = "imsi"
+    const val OAID = "oaid"
+    const val VAID = "vaid"
+    const val AAID = "aaid"
     const val DRM_ID = "drm_id"
     const val DRM_SECURITY_LEVEL = "drm_security_level"
 
@@ -35,6 +48,9 @@ object FieldKeys {
     const val WIFI_BSSID = "wifi_bssid"
     const val WIFI_SSID = "wifi_ssid"
     const val WIFI_MAC = "wifi_mac"
+    const val WIFI_SCAN_RESULTS = "wifi_scan_results"
+    const val CELL_INFO = "cell_info"
+    const val BLUETOOTH_SCAN = "bluetooth_scan"
     const val HIDE_VPN = "hide_vpn"
 
     // 系统版本
@@ -60,6 +76,9 @@ object FieldKeys {
     const val VENDOR_SECURITY_PATCH = "vendor_security_patch"
     const val BUILD_DATE = "build_date"
     const val BUILD_DATE_UTC = "build_date_utc"
+    const val DEV_OPTIONS_ENABLED = "dev_options_enabled"
+    const val ADB_ENABLED = "adb_enabled"
+    const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
 
     // 硬件规格
     const val RAM = "ram"
@@ -69,6 +88,8 @@ object FieldKeys {
     const val STORAGE = "storage"
     const val STORAGE_USED_PERCENT = "storage_used_percent"
     const val MAX_REFRESH_RATE = "max_refresh_rate"
+    const val INPUT_DEVICES = "input_devices"
+    const val AUDIO_DEVICES = "audio_devices"
 
     // 电池
     const val BATTERY = "battery"
@@ -96,6 +117,8 @@ object FieldKeys {
     const val GL_RENDERER = "gl_renderer"
     const val GL_VENDOR = "gl_vendor"
     const val SENSOR_VENDOR = "sensor_vendor"
+    const val STEP_COUNT = "step_count"
+    const val BAROMETER = "barometer"
 
     // 无障碍
     const val ACCESSIBILITY_SERVICE_COUNT = "accessibility_service_count"

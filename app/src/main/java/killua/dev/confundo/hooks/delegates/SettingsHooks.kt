@@ -80,11 +80,21 @@ object SettingsHooks : HookDelegate {
             "accessibility_display_inversion_enabled",
             "accessibility_display_daltonizer_enabled",
             "accessibility_enabled",
-            "captions_enabled" -> boolToIntString(raw)
+            "captions_enabled",
+            "development_settings_enabled",
+            "adb_enabled",
+            "adb_wifi_enabled" -> boolToIntString(raw)
 
+            "pps_track_limit" -> "false"
+            "oaid_limit_state" -> "0"
             "incall_power_button_behavior" -> powerEndsCallBehavior(raw)?.toString()
             else -> raw
         }
+    }
+
+    fun resolveAnySettingString(settingName: String, fields: Map<String, String>): String? {
+        val entry = SettingsKey.entries.firstOrNull { it.settingName == settingName } ?: return null
+        return resolveStringValue(settingName, entry.fieldKey, fields)
     }
 
     private fun resolveIntValue(
@@ -101,8 +111,12 @@ object SettingsHooks : HookDelegate {
             "accessibility_display_inversion_enabled",
             "accessibility_display_daltonizer_enabled",
             "accessibility_enabled",
-            "captions_enabled" -> boolToInt(raw)
+            "captions_enabled",
+            "development_settings_enabled",
+            "adb_enabled",
+            "adb_wifi_enabled" -> boolToInt(raw)
 
+            "oaid_limit_state" -> 0
             "incall_power_button_behavior" -> powerEndsCallBehavior(raw)
             else -> raw.toIntOrNull()
         }

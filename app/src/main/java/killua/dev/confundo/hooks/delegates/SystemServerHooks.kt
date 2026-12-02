@@ -9,6 +9,8 @@ import android.net.NetworkInfo
 import android.net.Uri
 import android.net.wifi.WifiInfo
 import android.os.Bundle
+import android.os.Parcel
+import android.view.InputDevice
 import com.highcapable.yukihookapi.hook.log.YLog
 import com.highcapable.yukihookapi.hook.param.PackageParam
 import killua.dev.confundo.hooks.HookDelegate
@@ -28,11 +30,12 @@ object SystemServerHooks : HookDelegate {
 
     private const val SERVICE_CONNECTIVITY = "connectivity"
     private const val SERVICE_WIFI = "wifi"
+    private const val SERVICE_BLUETOOTH = "bluetooth_manager"
+    private const val SERVICE_INPUT = "input"
     private const val REDACTED_MAC = "02:00:00:00:00:00"
     private const val UNKNOWN_SSID = "<unknown ssid>"
 
     private const val SETTINGS_PROVIDER = "com.android.providers.settings.SettingsProvider"
-    private const val ANDROID_ID_SETTING = "android_id"
     private const val DEVICE_NAME_SETTING = "device_name"
 
     private val pendingServices = ConcurrentHashMap<String, (Class<*>) -> Unit>()
@@ -47,9 +50,13 @@ object SystemServerHooks : HookDelegate {
     override fun PackageParam.apply(fields: Map<String, String>) {
         hookPackageInfo()
         hookAndroidId()
+        with(GravityPrivacyHooks) { applySystem() }
+        with(AlbumMetadataHooks) { applySystem() }
         val param = this
         whenServiceReady(SERVICE_CONNECTIVITY) { clazz -> with(param) { hookConnectivity(clazz) } }
         whenServiceReady(SERVICE_WIFI) { clazz -> with(param) { hookWifi(clazz) } }
+        whenServiceReady(SERVICE_BLUETOOTH) { clazz -> with(param) { hookBluetooth(clazz) } }
+        whenServiceReady(SERVICE_INPUT) { clazz -> with(param) { hookInput(clazz) } }
     }
 
     private fun PackageParam.configuredCaller(): Map<String, String>? =
@@ -92,9 +99,11 @@ object SystemServerHooks : HookDelegate {
                 injectMember {
                     method { name = "call" }.all()
                     afterHook {
-                        if (args.none { it == ANDROID_ID_SETTING }) return@afterHook
-                        val value = configuredCaller()?.spoof(FieldKeys.ANDROID_ID) ?: return@afterHook
-                        val bundle = result as? Bundle ?: return@afterHook
+                        val methodArg = args.firstOrNull() as? String ?: return@afterHook
+                        if (!methodArg.startsWith("GET_")) return@afterHook
+                        val settingName = args.getOrNull(1) as? String ?: return@afterHook
+                        val value = resolveCallerSetting(settingName) ?: return@afterHook
+                        val bundle = (result as? Bundle) ?: Bundle().also { result = it }
                         bundle.putString("value", value)
                     }
                 }
@@ -110,32 +119,56 @@ object SystemServerHooks : HookDelegate {
                 injectMember {
                     method { name = "query" }.all()
                     afterHook {
-                        if (!args.isDeviceNameQuery()) return@afterHook
-                        val value = with(SystemCaller) { callerDeviceName() } ?: return@afterHook
-                        val cursor = result as? Cursor ?: return@afterHook
-                        patchSettingsCursor(cursor, value)?.let { result = it }
+                        val settingName = args.extractQueriedSettingName() ?: return@afterHook
+                        val value = resolveCallerSetting(settingName) ?: return@afterHook
+                        val cursor = result as? Cursor
+                        if (cursor != null) {
+                            patchSettingsCursor(cursor, settingName, value)?.let { result = it }
+                        } else {
+                            result = MatrixCursor(arrayOf("_id", "name", "value"), 1).apply {
+                                addRow(arrayOf<Any?>(0, settingName, value))
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun Array<Any?>.isDeviceNameQuery(): Boolean = any { arg ->
-        when (arg) {
-            is Uri -> arg.lastPathSegment == DEVICE_NAME_SETTING ||
-                arg.pathSegments?.contains(DEVICE_NAME_SETTING) == true
-            is Array<*> -> arg.any { it == DEVICE_NAME_SETTING }
-            else -> arg == DEVICE_NAME_SETTING
+    private fun PackageParam.resolveCallerSetting(settingName: String): String? {
+        if (settingName == DEVICE_NAME_SETTING) {
+            with(SystemCaller) { callerDeviceName() }?.let { return it }
         }
+        val fields = configuredCaller() ?: return null
+        return SettingsHooks.resolveAnySettingString(settingName, fields)
     }
 
-    private fun patchSettingsCursor(cursor: Cursor, value: String): Cursor? {
+    private fun Array<Any?>.extractQueriedSettingName(): String? {
+        for (arg in this) {
+            when (arg) {
+                is Uri -> {
+                    val segs = arg.pathSegments
+                    if (segs != null && segs.size >= 2) return segs.last()
+                }
+                is Array<*> -> {
+                    val first = arg.firstOrNull() as? String
+                    if (!first.isNullOrBlank()) return first
+                }
+            }
+        }
+        return null
+    }
+
+    private fun patchSettingsCursor(cursor: Cursor, settingName: String, value: String): Cursor? {
         val columns = cursor.columnNames
         val valueIndex = columns.indexOf("value")
         if (valueIndex < 0) return null
-        val patched = MatrixCursor(columns, cursor.count.coerceAtLeast(0))
+        val nameIndex = columns.indexOf("name")
+        val patched = MatrixCursor(columns, cursor.count.coerceAtLeast(1))
+        var wroteAny = false
         cursor.moveToPosition(-1)
         while (cursor.moveToNext()) {
+            wroteAny = true
             val row = arrayOfNulls<Any?>(columns.size)
             for (index in columns.indices) {
                 row[index] = when (cursor.getType(index)) {
@@ -146,6 +179,12 @@ object SystemServerHooks : HookDelegate {
                     else -> cursor.getString(index)
                 }
             }
+            row[valueIndex] = value
+            patched.addRow(row)
+        }
+        if (!wroteAny) {
+            val row = arrayOfNulls<Any?>(columns.size)
+            if (nameIndex >= 0) row[nameIndex] = settingName
             row[valueIndex] = value
             patched.addRow(row)
         }
@@ -322,7 +361,95 @@ object SystemServerHooks : HookDelegate {
                 } catch (_: Throwable) {
                 }
             }
+
+            (0..4).forEach { count ->
+                try {
+                    injectMember {
+                        method { name = "getScanResults"; paramCount = count }
+                        afterHook {
+                            val fields = configuredCaller() ?: return@afterHook
+                            if (fields.spoof(FieldKeys.WIFI_SCAN_RESULTS) == null) return@afterHook
+                            val synthetic = WirelessAndPeripheralHooks.buildSyntheticScanResults(fields)
+                            result = wrapListForReturnType(synthetic, method.returnType)
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
         }
+    }
+
+    // ---- BluetoothManagerService -----------------------------------------
+
+    private fun PackageParam.hookBluetooth(clazz: Class<*>) {
+        clazz.hook {
+            (0..2).forEach { count ->
+                try {
+                    injectMember {
+                        method { name = "getAddress"; paramCount = count }
+                        afterHook {
+                            val raw = configuredCaller()?.spoof(FieldKeys.BLUETOOTH_SCAN)
+                                ?: return@afterHook
+                            result = WirelessAndPeripheralHooks.parseBluetoothSpec(raw).second
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    // ---- InputManagerService ---------------------------------------------
+
+    private fun PackageParam.hookInput(clazz: Class<*>) {
+        clazz.hook {
+            try {
+                injectMember {
+                    method { name = "getInputDeviceIds"; emptyParam() }
+                    afterHook {
+                        val raw = configuredCaller()?.spoof(FieldKeys.INPUT_DEVICES) ?: return@afterHook
+                        val ids = result as? IntArray ?: return@afterHook
+                        val specs = WirelessAndPeripheralHooks.parseInputDeviceSpecs(raw)
+                        result = WirelessAndPeripheralHooks.filterBuiltInInputIds(ids, specs)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+
+            try {
+                injectMember {
+                    method { name = "getInputDevice"; paramCount = 1 }
+                    afterHook {
+                        val raw = configuredCaller()?.spoof(FieldKeys.INPUT_DEVICES) ?: return@afterHook
+                        val dev = result as? InputDevice ?: return@afterHook
+                        val specs = WirelessAndPeripheralHooks.parseInputDeviceSpecs(raw)
+                        val copy = cloneInputDevice(dev) ?: return@afterHook
+                        result = WirelessAndPeripheralHooks.patchInputDeviceIfAllowed(copy, null, specs)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun cloneInputDevice(dev: InputDevice): InputDevice? = runCatching {
+        val p = Parcel.obtain()
+        try {
+            dev.writeToParcel(p, 0)
+            p.setDataPosition(0)
+            InputDevice.CREATOR.createFromParcel(p)
+        } finally {
+            p.recycle()
+        }
+    }.getOrNull()
+
+    internal fun wrapListForReturnType(list: List<*>, returnType: Class<*>): Any? {
+        if (returnType.name.endsWith("ParceledListSlice")) {
+            return runCatching {
+                returnType.getConstructor(List::class.java).newInstance(list)
+            }.getOrNull()
+        }
+        return list
     }
 
     /**

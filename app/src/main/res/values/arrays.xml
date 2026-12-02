@@ -3,5 +3,10 @@
     <string-array name="xposed_scope">
         <item>android</item>
         <item>com.android.phone</item>
+        <item>com.android.providers.media.module</item>
+        <item>com.google.android.providers.media.module</item>
+        <item>com.android.providers.media</item>
+        <item>com.android.externalstorage</item>
+        <item>com.android.providers.downloads</item>
     </string-array>
 </resources>

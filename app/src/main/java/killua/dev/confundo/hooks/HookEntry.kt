@@ -6,15 +6,18 @@ import com.highcapable.yukihookapi.hook.log.YLog
 import com.highcapable.yukihookapi.hook.xposed.proxy.IYukiHookXposedInit
 import killua.dev.confundo.data.InjectMode
 import killua.dev.confundo.hooks.delegates.ActivationTimeHooks
+import killua.dev.confundo.hooks.delegates.AlbumMetadataHooks
 import killua.dev.confundo.hooks.delegates.BatteryHooks
 import killua.dev.confundo.hooks.delegates.BuildHooks
 import killua.dev.confundo.hooks.delegates.DisplayHooks
 import killua.dev.confundo.hooks.delegates.GoogleHooks
+import killua.dev.confundo.hooks.delegates.GravityPrivacyHooks
 import killua.dev.confundo.hooks.delegates.HardwareHooks
 import killua.dev.confundo.hooks.delegates.LocaleHooks
 import killua.dev.confundo.hooks.delegates.MediaDrmHooks
 import killua.dev.confundo.hooks.delegates.NativeHooks
 import killua.dev.confundo.hooks.delegates.NetworkHooks
+import killua.dev.confundo.hooks.delegates.OaidHooks
 import killua.dev.confundo.hooks.delegates.OpenGLHooks
 import killua.dev.confundo.hooks.delegates.PhoneProcessHooks
 import killua.dev.confundo.hooks.delegates.SensorHooks
@@ -24,6 +27,7 @@ import killua.dev.confundo.hooks.delegates.SystemPropertiesHooks
 import killua.dev.confundo.hooks.delegates.SystemServerHooks
 import killua.dev.confundo.hooks.delegates.TelephonyHooks
 import killua.dev.confundo.hooks.delegates.VpnHooks
+import killua.dev.confundo.hooks.delegates.WirelessAndPeripheralHooks
 import killua.dev.confundo.ui.pages.home.FieldKeys
 
 @InjectYukiHookWithXposed
@@ -47,6 +51,26 @@ object HookEntry : IYukiHookXposedInit {
                 }.onFailure { YLog.error("PhoneProcessHooks failed", it) }
                 return@loadApp
             }
+
+            if (pkg in AlbumMetadataHooks.MEDIA_PROVIDER_PACKAGES) {
+                runCatching {
+                    with(AlbumMetadataHooks) { applyMediaProvider() }
+                }.onFailure { YLog.error("AlbumMetadataHooks MediaProvider failed", it) }
+                return@loadApp
+            }
+
+            if (pkg in AlbumMetadataHooks.SAF_STORAGE_PACKAGES) {
+                runCatching {
+                    with(AlbumMetadataHooks) { applySafDocumentsProvider() }
+                }.onFailure { YLog.error("AlbumMetadataHooks SAF failed", it) }
+                return@loadApp
+            }
+
+            // 其他隐私保护（若目标应用也在作用域内则同步挂载应用层兜底，实时按全局开关与例外名单判定）
+            runCatching {
+                with(GravityPrivacyHooks) { applyInApp(pkg) }
+                with(AlbumMetadataHooks) { applyInApp(pkg) }
+            }.onFailure { YLog.error("Privacy in-app fallback failed", it) }
 
             val enabled = runCatching {
                 prefs(pkg).getBoolean(FieldKeys.ENABLED, false)
@@ -106,9 +130,11 @@ object HookEntry : IYukiHookXposedInit {
         SystemHooks,
         TelephonyHooks,
         SettingsHooks,
+        OaidHooks,
         GoogleHooks,
         MediaDrmHooks,
         NetworkHooks,
+        WirelessAndPeripheralHooks,
         LocaleHooks,
         DisplayHooks,
         BatteryHooks,

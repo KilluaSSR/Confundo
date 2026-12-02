@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Terminal
@@ -203,6 +204,22 @@ class NativeHookEntry @Inject constructor(
         description = context.getString(R.string.settings_native_hook_summary),
         icon = Icons.Rounded.Bolt,
         accent = SettingsAccent.Secondary,
+    )
+}
+
+@SpiImpl
+class OtherPrivacySettingEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val navigator: Navigator,
+) : SettingsEntry {
+    override val screen = SETTINGS_SCREEN
+    override val group: String = context.getString(R.string.settings_other_privacy_title)
+    override val order = 25
+    override fun model() = SettingsItemModel.Navigation(
+        title = context.getString(R.string.settings_other_privacy_title),
+        icon = Icons.Rounded.Shield,
+        accent = SettingsAccent.Primary,
+        onClick = { navigator.navigate(GeneratedRoutes.OTHER_PRIVACY_PAGE) },
     )
 }
 

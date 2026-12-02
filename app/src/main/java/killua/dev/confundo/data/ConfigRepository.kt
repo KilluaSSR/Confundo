@@ -214,6 +214,45 @@ class ConfigRepository @Inject constructor(
         notifyChanged(FieldKeys.GLOBAL_PREFS)
     }
 
+    private fun readPrivacyExceptionsInternal(feature: PrivacyFeature): Set<String> {
+        val raw = runCatching {
+            context.prefs(FieldKeys.GLOBAL_PREFS).getString(feature.exceptionsSpKey, "")
+        }.getOrDefault("")
+        return DisabledFieldsCodec.decode(raw)
+    }
+
+    suspend fun getPrivacyExceptions(feature: PrivacyFeature): Set<String> =
+        withContext(Dispatchers.IO) { readPrivacyExceptionsInternal(feature) }
+
+    fun privacyExceptionsFlow(feature: PrivacyFeature): Flow<Set<String>> =
+        invalidations
+            .onStart { emit(FieldKeys.GLOBAL_PREFS) }
+            .mapNotNull { changed ->
+                if (changed == FieldKeys.GLOBAL_PREFS) readPrivacyExceptionsInternal(feature) else null
+            }
+            .flowOn(Dispatchers.IO)
+
+    suspend fun setPrivacyExceptions(feature: PrivacyFeature, pkgs: Set<String>) =
+        withContext(Dispatchers.IO) {
+            writeMutex.withLock {
+                val encoded = DisabledFieldsCodec.encode(pkgs)
+                context.prefs(FieldKeys.GLOBAL_PREFS).edit {
+                    if (encoded.isEmpty()) remove(feature.exceptionsSpKey)
+                    else putString(feature.exceptionsSpKey, encoded)
+                }
+            }
+            notifyChanged(FieldKeys.GLOBAL_PREFS)
+        }
+
+    suspend fun addPrivacyExceptions(feature: PrivacyFeature, pkgs: Collection<String>) {
+        if (pkgs.isEmpty()) return
+        setPrivacyExceptions(feature, getPrivacyExceptions(feature) + pkgs)
+    }
+
+    suspend fun removePrivacyException(feature: PrivacyFeature, pkg: String) {
+        setPrivacyExceptions(feature, getPrivacyExceptions(feature) - pkg)
+    }
+
     suspend fun setAutoReset(pkg: String, autoReset: Boolean) = write(pkg) {
         context.prefs(pkg).edit { putBoolean(FieldKeys.AUTO_RESET, autoReset) }
     }

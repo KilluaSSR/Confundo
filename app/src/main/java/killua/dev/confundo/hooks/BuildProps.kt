@@ -10,7 +10,7 @@ import killua.dev.confundo.ui.pages.home.FieldKeys
  * [killua.dev.confundo.hooks.delegates.BuildHooks]）与 native 层
  * （[killua.dev.confundo.hooks.delegates.NativeHooks]）都从这里取值，
  * 保证 `Build.*` 静态字段、`SystemProperties.get()`、native `__system_property_get`、
- * `build.prop` 直读四条路径读到的值完全一致。
+ * `build.prop` 直读四条路径读到的值一致。
  */
 object BuildProps {
 
@@ -101,6 +101,17 @@ object BuildProps {
 
         put(fields.spoof(FieldKeys.MANUFACTURER), "ro.soc.manufacturer")
         put(hardware, "ro.soc.model")
+
+        if (fields[FieldKeys.ADB_ENABLED]?.toBooleanStrictOrNull() == false) {
+            map["init.svc.adbd"] = "stopped"
+            map["sys.usb.state"] = "mtp"
+            map["sys.usb.config"] = "mtp"
+            map["persist.sys.usb.config"] = "mtp"
+        }
+        if (fields[FieldKeys.ADB_WIFI_ENABLED]?.toBooleanStrictOrNull() == false) {
+            map["service.adb.tcp.port"] = "-1"
+            map["persist.adb.tcp.port"] = ""
+        }
 
         return map
     }

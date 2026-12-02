@@ -111,6 +111,7 @@ object FieldCatalog {
         val VOLTAGE = listOf("mV")
         val CURRENT = listOf("mA")
         val REFRESH = listOf("Hz")
+        val PRESSURE = listOf("hPa")
     }
 
     private val boolInput: FieldInputType get() = FieldInputType.Bool
@@ -124,6 +125,9 @@ object FieldCatalog {
         FieldSpec(FieldKeys.IMEI, R.string.detail_item_imei, FieldCategory.IDENTITY, FieldInputType.Text),
         FieldSpec(FieldKeys.MEID, R.string.detail_item_meid, FieldCategory.IDENTITY, FieldInputType.Text),
         FieldSpec(FieldKeys.IMSI, R.string.detail_item_imsi, FieldCategory.IDENTITY, FieldInputType.Text),
+        FieldSpec(FieldKeys.OAID, R.string.detail_item_oaid, FieldCategory.IDENTITY, FieldInputType.Text),
+        FieldSpec(FieldKeys.VAID, R.string.detail_item_vaid, FieldCategory.IDENTITY, FieldInputType.Text),
+        FieldSpec(FieldKeys.AAID, R.string.detail_item_aaid, FieldCategory.IDENTITY, FieldInputType.Text),
 
         // 运营商与网络
         FieldSpec(FieldKeys.PHONE_NUMBER, R.string.detail_item_phone_number, FieldCategory.TELEPHONY, FieldInputType.Text),
@@ -135,6 +139,9 @@ object FieldCatalog {
         FieldSpec(FieldKeys.WIFI_BSSID, R.string.detail_item_wifi_bssid, FieldCategory.TELEPHONY, FieldInputType.Text),
         FieldSpec(FieldKeys.WIFI_SSID, R.string.detail_item_wifi_ssid, FieldCategory.TELEPHONY, FieldInputType.Text),
         FieldSpec(FieldKeys.WIFI_MAC, R.string.detail_item_wifi_mac, FieldCategory.TELEPHONY, FieldInputType.Text),
+        FieldSpec(FieldKeys.WIFI_SCAN_RESULTS, R.string.detail_item_wifi_scan_results, FieldCategory.TELEPHONY, FieldInputType.Text),
+        FieldSpec(FieldKeys.CELL_INFO, R.string.detail_item_cell_info, FieldCategory.TELEPHONY, FieldInputType.Text),
+        FieldSpec(FieldKeys.BLUETOOTH_SCAN, R.string.detail_item_bluetooth_scan, FieldCategory.TELEPHONY, FieldInputType.Text),
         FieldSpec(FieldKeys.HIDE_VPN, R.string.detail_item_hide_vpn, FieldCategory.TELEPHONY, boolInput),
 
         // 系统版本
@@ -160,6 +167,9 @@ object FieldCatalog {
         FieldSpec(FieldKeys.VENDOR_SECURITY_PATCH, R.string.detail_item_vendor_security_patch, FieldCategory.SYSTEM, FieldInputType.Text),
         FieldSpec(FieldKeys.BUILD_DATE, R.string.detail_item_build_date, FieldCategory.SYSTEM, FieldInputType.Text),
         FieldSpec(FieldKeys.BUILD_DATE_UTC, R.string.detail_item_build_date_utc, FieldCategory.SYSTEM, FieldInputType.Number()),
+        FieldSpec(FieldKeys.DEV_OPTIONS_ENABLED, R.string.detail_item_dev_options_enabled, FieldCategory.SYSTEM, boolInput),
+        FieldSpec(FieldKeys.ADB_ENABLED, R.string.detail_item_adb_enabled, FieldCategory.SYSTEM, boolInput),
+        FieldSpec(FieldKeys.ADB_WIFI_ENABLED, R.string.detail_item_adb_wifi_enabled, FieldCategory.SYSTEM, boolInput),
 
         // 硬件规格
         FieldSpec(FieldKeys.RAM, R.string.detail_item_ram, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.MEMORY)),
@@ -168,6 +178,8 @@ object FieldCatalog {
         FieldSpec(FieldKeys.STORAGE, R.string.detail_item_storage, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.STORAGE)),
         FieldSpec(FieldKeys.STORAGE_USED_PERCENT, R.string.detail_item_storage_used_percent, FieldCategory.HARDWARE, FieldInputType.Number()),
         FieldSpec(FieldKeys.MAX_REFRESH_RATE, R.string.detail_item_max_refresh_rate, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.REFRESH)),
+        FieldSpec(FieldKeys.INPUT_DEVICES, R.string.detail_item_input_devices, FieldCategory.HARDWARE, FieldInputType.Text),
+        FieldSpec(FieldKeys.AUDIO_DEVICES, R.string.detail_item_audio_devices, FieldCategory.HARDWARE, FieldInputType.Text),
 
         // 电池
         FieldSpec(FieldKeys.BATTERY, R.string.detail_item_battery, FieldCategory.BATTERY, FieldInputType.Number(units = Units.CAPACITY)),
@@ -200,6 +212,8 @@ object FieldCatalog {
         FieldSpec(FieldKeys.GL_VENDOR, R.string.detail_item_gl_vendor, FieldCategory.RENDER, FieldInputType.Text),
         FieldSpec(FieldKeys.SENSOR_VENDOR, R.string.detail_item_sensor_vendor, FieldCategory.RENDER, FieldInputType.Text),
         FieldSpec(FieldKeys.SENSOR_COUNT, R.string.detail_item_sensor_count, FieldCategory.RENDER, FieldInputType.Number()),
+        FieldSpec(FieldKeys.STEP_COUNT, R.string.detail_item_step_count, FieldCategory.RENDER, FieldInputType.Number()),
+        FieldSpec(FieldKeys.BAROMETER, R.string.detail_item_barometer, FieldCategory.RENDER, FieldInputType.Number(decimal = true, units = Units.PRESSURE)),
 
         // 无障碍
         FieldSpec(FieldKeys.ACCESSIBILITY_SERVICE_COUNT, R.string.detail_item_accessibility_service_count, FieldCategory.ACCESSIBILITY, FieldInputType.Number()),

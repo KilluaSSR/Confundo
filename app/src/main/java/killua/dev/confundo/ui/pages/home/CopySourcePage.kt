@@ -1,7 +1,9 @@
 package killua.dev.confundo.ui.pages.home
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
@@ -37,11 +41,43 @@ fun CopySourcePage(backStackEntry: NavBackStackEntry) {
 
     LaunchedEffect(targetPkg) { viewModel.dispatch(CopySourceIntent.Load(targetPkg)) }
 
-    ArsenalDetailScaffold(backContentDescription = stringResource(R.string.cd_back), 
+    AppSelectScaffold(
         title = stringResource(R.string.template_pick_title),
+        phase = state.phase,
+        searchQuery = state.searchQuery,
+        onSearchQueryChange = { viewModel.dispatch(CopySourceIntent.SetSearchQuery(it)) },
+        items = state.visibleSources,
+        emptyTitle = stringResource(R.string.template_pick_empty),
         onBack = { viewModel.dispatch(CopySourceIntent.Back) },
+        onItemClick = { viewModel.dispatch(CopySourceIntent.Apply(it.packageName)) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppSelectScaffold(
+    title: String,
+    phase: HomePhase,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    items: List<AppListItem>,
+    emptyTitle: String,
+    onBack: () -> Unit,
+    onItemClick: (AppListItem) -> Unit,
+    selected: (AppListItem) -> Boolean = { false },
+    trailing: @Composable RowScope.(AppListItem) -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    floatingActionButton: @Composable () -> Unit = {},
+    listBottomPadding: Dp = ArsenalTokens.spacing.lg,
+) {
+    ArsenalDetailScaffold(
+        backContentDescription = stringResource(R.string.cd_back),
+        title = title,
+        onBack = onBack,
+        actions = actions,
+        floatingActionButton = floatingActionButton,
     ) { padding ->
-        when (state.phase) {
+        when (phase) {
             HomePhase.Loading -> LoadingView(modifier = Modifier.padding(padding))
             HomePhase.Ready -> {
                 Column(
@@ -50,17 +86,16 @@ fun CopySourcePage(backStackEntry: NavBackStackEntry) {
                         .padding(padding),
                 ) {
                     ArsenalSearchBar(
-                        query = state.searchQuery,
-                        onQueryChange = { viewModel.dispatch(CopySourceIntent.SetSearchQuery(it)) },
+                        query = searchQuery,
+                        onQueryChange = onSearchQueryChange,
                         placeholder = stringResource(R.string.search_hint),
                         expansionMode = SearchExpansionMode.Inline,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    val sources = state.visibleSources
-                    if (sources.isEmpty()) {
+                    if (items.isEmpty()) {
                         EmptyView(
                             icon = Icons.Rounded.Apps,
-                            title = stringResource(R.string.template_pick_empty),
+                            title = emptyTitle,
                         )
                     } else {
                         LazyColumn(
@@ -69,17 +104,18 @@ fun CopySourcePage(backStackEntry: NavBackStackEntry) {
                                 start = ArsenalTokens.spacing.md,
                                 end = ArsenalTokens.spacing.md,
                                 top = ArsenalTokens.spacing.sm,
-                                bottom = ArsenalTokens.spacing.lg,
+                                bottom = listBottomPadding.coerceAtLeast(16.dp),
                             ),
+                            verticalArrangement = Arrangement.spacedBy(ArsenalTokens.spacing.xs),
                         ) {
                             appListItems(
-                                items = sources,
+                                items = items,
                                 key = { it.packageName },
                                 packageName = { it.packageName },
                                 label = { it.appName },
-                                onClick = {
-                                    viewModel.dispatch(CopySourceIntent.Apply(it.packageName))
-                                },
+                                selected = selected,
+                                onClick = onItemClick,
+                                trailing = trailing,
                             )
                         }
                     }
