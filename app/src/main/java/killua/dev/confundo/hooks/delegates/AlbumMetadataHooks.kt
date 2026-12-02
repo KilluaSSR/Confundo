@@ -2,11 +2,14 @@ package killua.dev.confundo.hooks.delegates
 
 import android.app.AppOpsManager
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.Context
 import android.content.res.AssetFileDescriptor
+import android.database.CharArrayBuffer
 import android.database.CrossProcessCursorWrapper
 import android.database.Cursor
 import android.database.CursorWindow
+import android.database.CursorWrapper
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Binder
@@ -23,11 +26,12 @@ import com.highcapable.yukihookapi.hook.param.PackageParam
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileInputStream
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Locale
 
 /**
- * 相册图片 Metadata 拦截：
+ * 相册图片、视频与实况照片（Motion Photo / Live Photo）Metadata 全链路拦截：
  */
 object AlbumMetadataHooks {
 
@@ -45,6 +49,14 @@ object AlbumMetadataHooks {
     val SAF_STORAGE_PACKAGES = setOf(
         "com.android.externalstorage",
         "com.android.providers.downloads",
+    )
+
+    private val MEDIA_AUTHORITIES = setOf(
+        "media",
+        "downloads",
+        "com.android.providers.media.documents",
+        "com.android.externalstorage.documents",
+        "com.android.providers.downloads.documents",
     )
 
     private val SENSITIVE_CURSOR_COLUMNS = setOf(
@@ -75,10 +87,29 @@ object AlbumMetadataHooks {
         "exif_offset",
         "camera_model",
         "camera_make",
+        "cd_track_number",
+        "disc_number",
+        "mini_thumb_magic",
     )
 
-    private val forceFullRedactionTl = ThreadLocal.withInitial { false }
+    private val providerOpenDepthTl = ThreadLocal.withInitial { 0 }
     private val fuseRedactedInOpenTl = ThreadLocal.withInitial { false }
+    private val inAppOpenDepthTl = ThreadLocal.withInitial { 0 }
+    private val inAppInternalIoTl = ThreadLocal.withInitial { false }
+
+    private val currentApplicationMethod: Method? by lazy {
+        runCatching {
+            Class.forName("android.app.ActivityThread")
+                .getDeclaredMethod("currentApplication")
+                .apply { isAccessible = true }
+        }.getOrNull()
+    }
+
+    private val resolverContextField by lazy {
+        runCatching {
+            ContentResolver::class.java.getDeclaredField("mContext").apply { isAccessible = true }
+        }.getOrNull()
+    }
 
     private val proxyIoThread: HandlerThread by lazy {
         HandlerThread("ConfundoMediaProxy").apply {
@@ -131,8 +162,6 @@ object AlbumMetadataHooks {
     }
 
     private fun findTargetUid(args: Array<Any?>): Int? {
-        // checkOperation(code, uid, pkg, ...) / noteOperation(code, uid, pkg, ...)
-        // startOperation(token, code, uid, pkg, ...) — 若 args[0] 为 code，则 args[1] 为 uid
         val candidate = args.getOrNull(1) as? Int
         if (candidate != null && candidate >= 0) return candidate
         return args.drop(1).firstOrNull { it is Int && it >= 10_000 } as? Int
@@ -141,7 +170,6 @@ object AlbumMetadataHooks {
     private fun replaceSyncNotedAppOp(orig: Any): Any? = runCatching {
         val cls = orig.javaClass
         val opCode = cls.getMethod("getOpMode").let {
-            // 若已经是 IGNORED 则无需替换
             if ((it.invoke(orig) as? Int) != AppOpsManager.MODE_ALLOWED) return orig
             cls.getDeclaredField("mOpCode").apply { isAccessible = true }.getInt(orig)
         }
@@ -160,13 +188,13 @@ object AlbumMetadataHooks {
     fun PackageParam.applyMediaProvider() {
         val param = this
 
-        // 2a. 扩展 RedactionUtils.getRedactionRanges 为全量图片 Metadata 区间
+        // 2a. 扩展 RedactionUtils.getRedactionRanges 为全量图片/视频/实况容器 Metadata 区间
         REDACTION_UTILS_CLASS.toClassOrNull()?.hook {
             runCatching {
                 injectMember {
                     method { name = "getRedactionRanges" }.all()
                     afterHook {
-                        val shouldForce = forceFullRedactionTl.get() == true ||
+                        val shouldForce = (providerOpenDepthTl.get() ?: 0) > 0 ||
                             with(SystemCaller) {
                                 param.isAlbumMetadataBlockedForUid(Binder.getCallingUid())
                             }
@@ -192,25 +220,27 @@ object AlbumMetadataHooks {
 
         // 2b. MediaProvider FUSE + ContentResolver + PhotoPicker + Query
         MEDIA_PROVIDER_CLASS.toClassOrNull()?.hook {
-            // FUSE 直读文件拦截：/storage/emulated/0/...（含 MANAGE_EXTERNAL_STORAGE 应用）
             runCatching {
                 injectMember {
                     method { name = "onFileOpenForFuse" }.all()
                     beforeHook {
-                        val uid = args.getOrNull(2) as? Int ?: return@beforeHook
-                        val forWrite = args.getOrNull(5) as? Boolean ?: false
+                        val uid = args.firstOrNull { it is Int } as? Int ?: return@beforeHook
+                        val boolIndices = args.indices.filter { args[it] is Boolean }
+                        val forWrite = boolIndices.firstOrNull()?.let { args[it] as? Boolean } ?: false
                         if (!forWrite && with(SystemCaller) { param.isAlbumMetadataBlockedForUid(uid) }) {
-                            forceFullRedactionTl.set(true)
-                            // redact 参数强制置 true
-                            if (args.size > 6 && args[6] is Boolean) {
-                                args[6] = true
+                            providerOpenDepthTl.set((providerOpenDepthTl.get() ?: 0) + 1)
+                            // 第 2 个布尔参数为 redact
+                            boolIndices.getOrNull(1)?.let { redactIdx ->
+                                args[redactIdx] = true
                             }
                         }
                     }
                     afterHook {
-                        forceFullRedactionTl.set(false)
-                        val uid = args.getOrNull(2) as? Int ?: return@afterHook
-                        val forWrite = args.getOrNull(5) as? Boolean ?: false
+                        val curDepth = providerOpenDepthTl.get() ?: 0
+                        if (curDepth > 0) providerOpenDepthTl.set(curDepth - 1)
+                        val uid = args.firstOrNull { it is Int } as? Int ?: return@afterHook
+                        val boolIndices = args.indices.filter { args[it] is Boolean }
+                        val forWrite = boolIndices.firstOrNull()?.let { args[it] as? Boolean } ?: false
                         if (forWrite || !with(SystemCaller) { param.isAlbumMetadataBlockedForUid(uid) }) {
                             return@afterHook
                         }
@@ -227,7 +257,7 @@ object AlbumMetadataHooks {
                 injectMember {
                     method { name = "getRedactionRangesForFuse" }.all()
                     afterHook {
-                        val originalUid = args.getOrNull(2) as? Int ?: return@afterHook
+                        val originalUid = args.firstOrNull { it is Int } as? Int ?: return@afterHook
                         if (!with(SystemCaller) { param.isAlbumMetadataBlockedForUid(originalUid) }) {
                             return@afterHook
                         }
@@ -243,7 +273,6 @@ object AlbumMetadataHooks {
                 }
             }
 
-            // ContentResolver / PhotoPicker 强制需要脱敏（即便持有 ACCESS_MEDIA_LOCATION 或是文件创建者）
             listOf(
                 "isRedactionNeededForOpenViaContentResolver",
                 "isRedactionNeededForPickerUri",
@@ -265,58 +294,54 @@ object AlbumMetadataHooks {
                 }
             }
 
-            // PhotoPicker handlePickerFileOpen：按参数中的 uid 判断并注入全量脱敏区间
             runCatching {
                 injectMember {
                     method { name = "handlePickerFileOpen" }.all()
                     beforeHook {
-                        val uid = args.getOrNull(1) as? Int ?: return@beforeHook
+                        val uid = args.firstOrNull { it is Int } as? Int ?: return@beforeHook
                         if (with(SystemCaller) { param.isAlbumMetadataBlockedForUid(uid) }) {
-                            forceFullRedactionTl.set(true)
+                            providerOpenDepthTl.set((providerOpenDepthTl.get() ?: 0) + 1)
                         }
                     }
                     afterHook {
-                        forceFullRedactionTl.set(false)
+                        val curDepth = providerOpenDepthTl.get() ?: 0
+                        if (curDepth > 0) providerOpenDepthTl.set(curDepth - 1)
                     }
                 }
             }
 
-            // 移除 requireOriginal=1 参数并兜底包装返回的只读图片描述符（兼容未走 FUSE 的路径）
+            // 移除 requireOriginal=1 参数并在最外层兜底包装返回的只读描述符
             listOf("openFile", "openAssetFile", "openTypedAssetFile").forEach { methodName ->
                 runCatching {
                     injectMember {
                         method { name = methodName }.all()
                         beforeHook {
-                            fuseRedactedInOpenTl.set(false)
                             val callingUid = Binder.getCallingUid()
                             if (!with(SystemCaller) { param.isAlbumMetadataBlockedForUid(callingUid) }) {
                                 return@beforeHook
                             }
+                            val depth = providerOpenDepthTl.get() ?: 0
+                            if (depth == 0) {
+                                fuseRedactedInOpenTl.set(false)
+                            }
+                            providerOpenDepthTl.set(depth + 1)
                             val uri = args.firstOrNull() as? Uri ?: return@beforeHook
                             if (uri.getQueryParameter(REQUIRE_ORIGINAL_PARAM) != null) {
                                 args[0] = stripQueryParam(uri, REQUIRE_ORIGINAL_PARAM)
                             }
-                            forceFullRedactionTl.set(true)
                         }
                         afterHook {
-                            val wasForce = forceFullRedactionTl.get() == true
-                            val alreadyRedacted = fuseRedactedInOpenTl.get() == true
-                            forceFullRedactionTl.set(false)
-                            fuseRedactedInOpenTl.set(false)
-                            if (!wasForce || alreadyRedacted) return@afterHook
+                            val depth = providerOpenDepthTl.get() ?: 0
+                            if (depth <= 0) return@afterHook
+                            val newDepth = depth - 1
+                            providerOpenDepthTl.set(newDepth)
+                            if (newDepth > 0) return@afterHook
 
-                            val mode = args.firstOrNull { it is String } as? String ?: "r"
-                            if (mode != "r") return@afterHook
-                            val ctx = (instanceOrNull as? ContentProvider)?.context ?: appContext
-                            when (val res = result) {
-                                is ParcelFileDescriptor ->
-                                    wrapImagePfdIfNeeded(ctx, res)?.let { result = it }
-                                is AssetFileDescriptor -> if (res.startOffset == 0L) {
-                                    wrapImagePfdIfNeeded(ctx, res.parcelFileDescriptor)?.let {
-                                        result = AssetFileDescriptor(it, 0L, res.declaredLength)
-                                    }
-                                }
-                            }
+                            fuseRedactedInOpenTl.set(false)
+                            val mode = args.drop(1).firstOrNull { it is String } as? String ?: "r"
+                            if (!isReadOnlyMode(mode)) return@afterHook
+                            val ctx = resolveContext(instanceOrNull)
+                            wrapDescriptorResult(ctx, result)?.let { result = it }
                         }
                     }
                 }
@@ -332,7 +357,7 @@ object AlbumMetadataHooks {
                         if (!with(SystemCaller) { param.isAlbumMetadataBlockedForUid(callingUid) }) {
                             return@afterHook
                         }
-                        sanitizeCursorIfNeeded(cursor)?.let { result = it }
+                        sanitizeProviderCursorIfNeeded(cursor)?.let { result = it }
                     }
                 }
             }
@@ -357,7 +382,6 @@ object AlbumMetadataHooks {
 
             val extra = if (nativeFd >= 0) {
                 ParcelFileDescriptor.fromFd(nativeFd).let { dupPfd ->
-                    // 注意：fromFd 会接管 fd，因此这里不关闭它，而是 detach 回去！
                     try {
                         ImageMetadataRedactor.computeRedactionRanges(dupPfd.fileDescriptor)
                     } finally {
@@ -375,7 +399,7 @@ object AlbumMetadataHooks {
     }
 
     private fun stripQueryParam(uri: Uri, key: String): Uri {
-        val names = uri.queryParameterNames
+        val names = runCatching { uri.queryParameterNames }.getOrNull() ?: return uri
         if (key !in names) return uri
         val builder = uri.buildUpon().clearQuery()
         for (name in names) {
@@ -393,7 +417,6 @@ object AlbumMetadataHooks {
         val param = this
 
         "android.provider.DocumentsProvider".toClassOrNull()?.hook {
-            // DocumentsContract.getDocumentMetadata 直接返回 null
             runCatching {
                 injectMember {
                     method { name = "getDocumentMetadata" }.all()
@@ -407,7 +430,6 @@ object AlbumMetadataHooks {
             }
         }
 
-        // Hook DocumentsProvider 子类的 openDocument（ExternalStorageProvider / MediaDocumentsProvider / DownloadStorageProvider）
         listOf(
             "com.android.externalstorage.ExternalStorageProvider",
             "com.android.providers.media.MediaDocumentsProvider",
@@ -421,20 +443,19 @@ object AlbumMetadataHooks {
                         afterHook {
                             val pfd = result as? ParcelFileDescriptor ?: return@afterHook
                             val mode = args.getOrNull(1) as? String ?: "r"
-                            if (mode != "r") return@afterHook
+                            if (!isReadOnlyMode(mode)) return@afterHook
                             val callingUid = Binder.getCallingUid()
                             if (!with(SystemCaller) { param.isAlbumMetadataBlockedForUid(callingUid) }) {
                                 return@afterHook
                             }
-                            val ctx = (instanceOrNull as? ContentProvider)?.context ?: appContext
-                            wrapImagePfdIfNeeded(ctx, pfd)?.let { result = it }
+                            val ctx = resolveContext(instanceOrNull)
+                            wrapMediaPfdIfNeeded(ctx, pfd)?.let { result = it }
                         }
                     }
                 }
             }
         }
 
-        // DownloadProvider (content://downloads/...) openFile 拦截
         "com.android.providers.downloads.DownloadProvider".toClassOrNull()?.hook {
             runCatching {
                 injectMember {
@@ -442,13 +463,13 @@ object AlbumMetadataHooks {
                     afterHook {
                         val pfd = result as? ParcelFileDescriptor ?: return@afterHook
                         val mode = args.getOrNull(1) as? String ?: "r"
-                        if (mode != "r") return@afterHook
+                        if (!isReadOnlyMode(mode)) return@afterHook
                         val callingUid = Binder.getCallingUid()
                         if (!with(SystemCaller) { param.isAlbumMetadataBlockedForUid(callingUid) }) {
                             return@afterHook
                         }
-                        val ctx = (instanceOrNull as? ContentProvider)?.context ?: appContext
-                        wrapImagePfdIfNeeded(ctx, pfd)?.let { result = it }
+                        val ctx = resolveContext(instanceOrNull)
+                        wrapMediaPfdIfNeeded(ctx, pfd)?.let { result = it }
                     }
                 }
             }
@@ -461,14 +482,304 @@ object AlbumMetadataHooks {
                         if (!with(SystemCaller) { param.isAlbumMetadataBlockedForUid(callingUid) }) {
                             return@afterHook
                         }
-                        sanitizeCursorIfNeeded(cursor)?.let { result = it }
+                        sanitizeProviderCursorIfNeeded(cursor)?.let { result = it }
                     }
                 }
             }
         }
     }
 
-    private fun wrapImagePfdIfNeeded(
+    // ---- 4. In-App Interception (ContentResolver + Direct IO + APIs) -------
+
+    private val SENSITIVE_RETRIEVER_KEYS = setOf(
+        0,  // METADATA_KEY_CD_TRACK_NUMBER
+        1,  // METADATA_KEY_ALBUM
+        2,  // METADATA_KEY_ARTIST
+        3,  // METADATA_KEY_AUTHOR
+        4,  // METADATA_KEY_COMPOSER
+        5,  // METADATA_KEY_DATE
+        6,  // METADATA_KEY_GENRE
+        7,  // METADATA_KEY_TITLE
+        8,  // METADATA_KEY_YEAR
+        11, // METADATA_KEY_WRITER
+        13, // METADATA_KEY_ALBUMARTIST
+        14, // METADATA_KEY_DISC_NUMBER
+        15, // METADATA_KEY_COMPILATION
+        23, // METADATA_KEY_LOCATION
+    )
+
+    fun PackageParam.applyInApp(pkg: String) {
+        val param = this
+
+        // 4a. ContentResolver: query 敏感列清空 + open* 只读媒体流字节区间抹除
+        ContentResolver::class.java.hook {
+            runCatching {
+                injectMember {
+                    method { name = "query" }.all()
+                    afterHook {
+                        val cursor = result as? Cursor ?: return@afterHook
+                        val uri = args.firstOrNull() as? Uri ?: return@afterHook
+                        if (!isMediaOrStorageUri(uri)) return@afterHook
+                        if (!with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                            return@afterHook
+                        }
+                        sanitizeInAppCursorIfNeeded(cursor)?.let { result = it }
+                    }
+                }
+            }
+
+            listOf(
+                "openAssetFileDescriptor",
+                "openTypedAssetFileDescriptor",
+                "openFileDescriptor",
+            ).forEach { methodName ->
+                runCatching {
+                    injectMember {
+                        method { name = methodName }.all()
+                        beforeHook {
+                            if (inAppInternalIoTl.get() == true) return@beforeHook
+                            val uri = args.firstOrNull() as? Uri ?: return@beforeHook
+                            if (!isMediaOrStorageUri(uri)) return@beforeHook
+                            if (!with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                                return@beforeHook
+                            }
+                            inAppOpenDepthTl.set((inAppOpenDepthTl.get() ?: 0) + 1)
+                            if (uri.getQueryParameter(REQUIRE_ORIGINAL_PARAM) != null) {
+                                args[0] = stripQueryParam(uri, REQUIRE_ORIGINAL_PARAM)
+                            }
+                        }
+                        afterHook {
+                            val depth = inAppOpenDepthTl.get() ?: 0
+                            if (depth <= 0) return@afterHook
+                            val nextDepth = depth - 1
+                            inAppOpenDepthTl.set(nextDepth)
+                            if (nextDepth > 0) return@afterHook
+
+                            // openTypedAssetFileDescriptor 的第 2 个参数是 mimeType（如 "image/*"），其余为 mode（如 "r"）
+                            val modeArg = if (methodName == "openTypedAssetFileDescriptor") {
+                                "r"
+                            } else {
+                                args.getOrNull(1) as? String ?: "r"
+                            }
+                            if (!isReadOnlyMode(modeArg)) return@afterHook
+                            val ctx = resolveContext(instanceOrNull)
+                            wrapDescriptorResult(ctx, result)?.let { result = it }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4b. ContentProviderClient: 防止应用绕过 ContentResolver 直接调用 acquireContentProviderClient
+        "android.content.ContentProviderClient".toClassOrNull()?.hook {
+            runCatching {
+                injectMember {
+                    method { name = "query" }.all()
+                    afterHook {
+                        val cursor = result as? Cursor ?: return@afterHook
+                        val uri = args.firstOrNull() as? Uri ?: return@afterHook
+                        if (!isMediaOrStorageUri(uri)) return@afterHook
+                        if (!with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                            return@afterHook
+                        }
+                        sanitizeInAppCursorIfNeeded(cursor)?.let { result = it }
+                    }
+                }
+            }
+
+            listOf("openFile", "openAssetFile", "openTypedAssetFile").forEach { methodName ->
+                runCatching {
+                    injectMember {
+                        method { name = methodName }.all()
+                        beforeHook {
+                            if (inAppInternalIoTl.get() == true || (inAppOpenDepthTl.get() ?: 0) > 0) {
+                                return@beforeHook
+                            }
+                            val uri = args.firstOrNull() as? Uri ?: return@beforeHook
+                            if (!isMediaOrStorageUri(uri)) return@beforeHook
+                            if (!with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                                return@beforeHook
+                            }
+                            if (uri.getQueryParameter(REQUIRE_ORIGINAL_PARAM) != null) {
+                                args[0] = stripQueryParam(uri, REQUIRE_ORIGINAL_PARAM)
+                            }
+                        }
+                        afterHook {
+                            if (inAppInternalIoTl.get() == true || (inAppOpenDepthTl.get() ?: 0) > 0) {
+                                return@afterHook
+                            }
+                            val uri = args.firstOrNull() as? Uri ?: return@afterHook
+                            if (!isMediaOrStorageUri(uri)) return@afterHook
+                            val modeArg = if (methodName == "openTypedAssetFile") {
+                                "r"
+                            } else {
+                                args.getOrNull(1) as? String ?: "r"
+                            }
+                            if (!isReadOnlyMode(modeArg)) return@afterHook
+                            if (!with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                                return@afterHook
+                            }
+                            val ctx = resolveContext(instanceOrNull)
+                            wrapDescriptorResult(ctx, result)?.let { result = it }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4c. 外部共享存储直读拦截（覆盖 FileInputStream / RandomAccessFile / ParcelFileDescriptor.open / Os.open）
+        listOf("libcore.io.IoBridge", "android.system.Os").forEach { ioClass ->
+            ioClass.toClassOrNull()?.hook {
+                runCatching {
+                    injectMember {
+                        method { name = "open" }.all()
+                        afterHook {
+                            if (inAppInternalIoTl.get() == true) return@afterHook
+                            val fd = result as? FileDescriptor ?: return@afterHook
+                            if (!fd.valid()) return@afterHook
+                            val path = args.firstOrNull() as? String ?: return@afterHook
+                            val flags = args.getOrNull(1) as? Int ?: return@afterHook
+                            if ((flags and OsConstants.O_ACCMODE) != OsConstants.O_RDONLY) return@afterHook
+                            if (!isSharedExternalStoragePath(path)) return@afterHook
+                            if (!with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                                return@afterHook
+                            }
+                            val ctx = resolveContext(null) ?: return@afterHook
+                            createRedactedReplacementFd(ctx, fd)?.let { result = it }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4d. ExifInterface & MediaMetadataRetriever 应用层快速兜底
+        ExifInterface::class.java.hook {
+            listOf(
+                "getAttribute",
+                "getAttributeBytes",
+                "getAttributeRange",
+                "getThumbnail",
+                "getThumbnailBytes",
+                "getThumbnailRange",
+            ).forEach { m ->
+                runCatching {
+                    injectMember {
+                        method { name = m }.all()
+                        beforeHook {
+                            if (inAppInternalIoTl.get() == true) return@beforeHook
+                            if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                                result = null
+                            }
+                        }
+                    }
+                }
+            }
+            runCatching {
+                injectMember {
+                    method { name = "getAttributeInt" }.all()
+                    beforeHook {
+                        if (inAppInternalIoTl.get() == true) return@beforeHook
+                        if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                            result = args.getOrNull(1) as? Int ?: 0
+                        }
+                    }
+                }
+            }
+            runCatching {
+                injectMember {
+                    method { name = "getAttributeDouble" }.all()
+                    beforeHook {
+                        if (inAppInternalIoTl.get() == true) return@beforeHook
+                        if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                            result = args.getOrNull(1) as? Double ?: 0.0
+                        }
+                    }
+                }
+            }
+            listOf("getLatLong", "hasThumbnail", "hasAttribute").forEach { m ->
+                runCatching {
+                    injectMember {
+                        method { name = m }.all()
+                        beforeHook {
+                            if (inAppInternalIoTl.get() == true) return@beforeHook
+                            if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
+                                result = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        "android.media.MediaMetadataRetriever".toClassOrNull()?.hook {
+            runCatching {
+                injectMember {
+                    method { name = "extractMetadata"; paramCount = 1 }
+                    beforeHook {
+                        val keyCode = args.firstOrNull() as? Int ?: return@beforeHook
+                        if (keyCode in SENSITIVE_RETRIEVER_KEYS &&
+                            with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }
+                        ) {
+                            result = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Proxy FileDescriptor & Helper Utilities ---------------------------
+
+    private fun PackageParam.resolveContext(owner: Any?): Context? {
+        if (owner is Context) return owner
+        if (owner is ContentProvider) owner.context?.let { return it }
+        if (owner is ContentResolver) {
+            runCatching { resolverContextField?.get(owner) as? Context }.getOrNull()?.let { return it }
+        }
+        appContext?.let { return it }
+        return runCatching { currentApplicationMethod?.invoke(null) as? Context }.getOrNull()
+    }
+
+    private fun isMediaOrStorageUri(uri: Uri): Boolean {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+        val auth = uri.authority?.lowercase(Locale.ROOT) ?: return false
+        return auth in MEDIA_AUTHORITIES || auth.contains("media") || auth.contains("photo")
+    }
+
+    private fun isReadOnlyMode(mode: String?): Boolean {
+        val m = mode?.trim().orEmpty()
+        return m.isEmpty() || m == "r"
+    }
+
+    private fun isSharedExternalStoragePath(path: String): Boolean {
+        val normalized = path.trim()
+        val isExternalPrefix = normalized.startsWith("/storage/") ||
+            normalized.startsWith("/sdcard/") ||
+            normalized.startsWith("/mnt/sdcard/") ||
+            normalized.startsWith("/mnt/user/") ||
+            normalized.startsWith("/mnt/pass_through/") ||
+            normalized.startsWith("/mnt/media_rw/")
+        if (!isExternalPrefix) return false
+        // 排除应用私有缓存/数据目录，仅拦截共享相册与公共媒体目录
+        if (normalized.contains("/Android/data/") || normalized.contains("/Android/obb/")) {
+            return false
+        }
+        return true
+    }
+
+    private fun wrapDescriptorResult(context: Context?, res: Any?): Any? {
+        return when (res) {
+            is ParcelFileDescriptor -> wrapMediaPfdIfNeeded(context, res)
+            is AssetFileDescriptor -> if (res.startOffset == 0L) {
+                wrapMediaPfdIfNeeded(context, res.parcelFileDescriptor)?.let {
+                    AssetFileDescriptor(it, 0L, res.declaredLength)
+                }
+            } else null
+            else -> null
+        }
+    }
+
+    private fun wrapMediaPfdIfNeeded(
         context: Context?,
         origPfd: ParcelFileDescriptor,
     ): ParcelFileDescriptor? {
@@ -476,22 +787,71 @@ object AlbumMetadataHooks {
         val fd = origPfd.fileDescriptor
         if (!fd.valid()) return null
 
-        val ranges = ImageMetadataRedactor.computeRedactionRanges(fd)
-        if (ranges.isEmpty()) return null
+        val prevBypass = inAppInternalIoTl.get() == true
+        inAppInternalIoTl.set(true)
+        return try {
+            val ranges = ImageMetadataRedactor.computeRedactionRanges(fd)
+            if (ranges.isEmpty() || !ImageMetadataRedactor.hasAnyNonZeroInRanges(fd, ranges)) {
+                return null
+            }
 
-        val totalSize = runCatching { Os.fstat(fd).st_size }.getOrDefault(-1L)
-        if (totalSize <= 0L) return null
+            val totalSize = runCatching { Os.fstat(fd).st_size }.getOrDefault(-1L)
+            if (totalSize <= 0L) return null
 
-        return runCatching {
             val sm = context.getSystemService(StorageManager::class.java) ?: return null
             sm.openProxyFileDescriptor(
                 ParcelFileDescriptor.MODE_READ_ONLY,
                 RedactedProxyCallback(origPfd, totalSize, ranges),
                 proxyIoHandler,
             )
-        }.onFailure {
-            YLog.warn("Confundo openProxyFileDescriptor failed: ${it.message}")
-        }.getOrNull()
+        } catch (t: Throwable) {
+            YLog.warn("Confundo openProxyFileDescriptor failed: ${t.message}")
+            null
+        } finally {
+            inAppInternalIoTl.set(prevBypass)
+        }
+    }
+
+    private fun createRedactedReplacementFd(
+        context: Context,
+        origFd: FileDescriptor,
+    ): FileDescriptor? {
+        val prevBypass = inAppInternalIoTl.get() == true
+        inAppInternalIoTl.set(true)
+        var realCopy: ParcelFileDescriptor? = null
+        var handedOff = false
+        return try {
+            val ranges = ImageMetadataRedactor.computeRedactionRanges(origFd)
+            if (ranges.isEmpty() || !ImageMetadataRedactor.hasAnyNonZeroInRanges(origFd, ranges)) {
+                return null
+            }
+            val totalSize = runCatching { Os.fstat(origFd).st_size }.getOrDefault(-1L)
+            if (totalSize <= 0L) return null
+
+            val sm = context.getSystemService(StorageManager::class.java) ?: return null
+            val dupCopy = ParcelFileDescriptor.dup(origFd)
+            realCopy = dupCopy
+            val proxyPfd = sm.openProxyFileDescriptor(
+                ParcelFileDescriptor.MODE_READ_ONLY,
+                RedactedProxyCallback(dupCopy, totalSize, ranges),
+                proxyIoHandler,
+            )
+            handedOff = true
+            val replacementFd = try {
+                Os.dup(proxyPfd.fileDescriptor)
+            } finally {
+                runCatching { proxyPfd.close() }
+            }
+            runCatching { Os.close(origFd) }
+            replacementFd
+        } catch (_: Throwable) {
+            if (!handedOff) {
+                runCatching { realCopy?.close() }
+            }
+            null
+        } finally {
+            inAppInternalIoTl.set(prevBypass)
+        }
     }
 
     private class RedactedProxyCallback(
@@ -521,19 +881,72 @@ object AlbumMetadataHooks {
         }
     }
 
-    // ---- Cursor Sanitizer --------------------------------------------------
+    // ---- Cursor Sanitizers (Provider & In-App) -----------------------------
 
-    private fun sanitizeCursorIfNeeded(cursor: Cursor): Cursor? {
-        if (cursor is MetadataRedactingCursor) return cursor
-        val names = cursor.columnNames ?: return null
-        val redactedIndices = HashSet<Int>()
+    private fun findRedactedColumnIndices(cursor: Cursor): Set<Int> {
+        val names = runCatching { cursor.columnNames }.getOrNull() ?: return emptySet()
+        val indices = HashSet<Int>()
         names.forEachIndexed { idx, col ->
             if (col.lowercase(Locale.ROOT) in SENSITIVE_CURSOR_COLUMNS) {
-                redactedIndices.add(idx)
+                indices.add(idx)
             }
         }
+        return indices
+    }
+
+    private fun sanitizeProviderCursorIfNeeded(cursor: Cursor): Cursor? {
+        if (cursor is MetadataRedactingCursor || cursor is InAppRedactingCursor) return cursor
+        val redactedIndices = findRedactedColumnIndices(cursor)
         if (redactedIndices.isEmpty()) return null
         return MetadataRedactingCursor(cursor, redactedIndices)
+    }
+
+    private fun sanitizeInAppCursorIfNeeded(cursor: Cursor): Cursor? {
+        if (cursor is InAppRedactingCursor || cursor is MetadataRedactingCursor) return cursor
+        val redactedIndices = findRedactedColumnIndices(cursor)
+        if (redactedIndices.isEmpty()) return null
+        return InAppRedactingCursor(cursor, redactedIndices)
+    }
+
+    private class InAppRedactingCursor(
+        delegate: Cursor,
+        private val redactedCols: Set<Int>,
+    ) : CursorWrapper(delegate) {
+
+        override fun isNull(columnIndex: Int): Boolean =
+            if (columnIndex in redactedCols) true else super.isNull(columnIndex)
+
+        override fun getType(columnIndex: Int): Int =
+            if (columnIndex in redactedCols) Cursor.FIELD_TYPE_NULL else super.getType(columnIndex)
+
+        override fun getString(columnIndex: Int): String? =
+            if (columnIndex in redactedCols) null else super.getString(columnIndex)
+
+        override fun copyStringToBuffer(columnIndex: Int, buffer: CharArrayBuffer?) {
+            if (columnIndex in redactedCols) {
+                if (buffer != null) buffer.sizeCopied = 0
+            } else {
+                super.copyStringToBuffer(columnIndex, buffer)
+            }
+        }
+
+        override fun getShort(columnIndex: Int): Short =
+            if (columnIndex in redactedCols) 0 else super.getShort(columnIndex)
+
+        override fun getInt(columnIndex: Int): Int =
+            if (columnIndex in redactedCols) 0 else super.getInt(columnIndex)
+
+        override fun getLong(columnIndex: Int): Long =
+            if (columnIndex in redactedCols) 0L else super.getLong(columnIndex)
+
+        override fun getFloat(columnIndex: Int): Float =
+            if (columnIndex in redactedCols) 0f else super.getFloat(columnIndex)
+
+        override fun getDouble(columnIndex: Int): Double =
+            if (columnIndex in redactedCols) 0.0 else super.getDouble(columnIndex)
+
+        override fun getBlob(columnIndex: Int): ByteArray? =
+            if (columnIndex in redactedCols) null else super.getBlob(columnIndex)
     }
 
     private class MetadataRedactingCursor(
@@ -615,99 +1028,13 @@ object AlbumMetadataHooks {
         override fun getBlob(columnIndex: Int): ByteArray? =
             if (columnIndex in redactedCols) null else super.getBlob(columnIndex)
     }
-
-    // ---- 4. In-App ExifInterface fallback ----------------------------------
-
-    private val SENSITIVE_RETRIEVER_KEYS = setOf(
-        0,  // METADATA_KEY_CD_TRACK_NUMBER
-        1,  // METADATA_KEY_ALBUM
-        2,  // METADATA_KEY_ARTIST
-        3,  // METADATA_KEY_AUTHOR
-        4,  // METADATA_KEY_COMPOSER
-        5,  // METADATA_KEY_DATE
-        6,  // METADATA_KEY_GENRE
-        7,  // METADATA_KEY_TITLE
-        8,  // METADATA_KEY_YEAR
-        11, // METADATA_KEY_WRITER
-        13, // METADATA_KEY_ALBUMARTIST
-        14, // METADATA_KEY_DISC_NUMBER
-        15, // METADATA_KEY_COMPILATION
-        23, // METADATA_KEY_LOCATION
-    )
-
-    fun PackageParam.applyInApp(pkg: String) {
-        val param = this
-        ExifInterface::class.java.hook {
-            listOf("getAttribute", "getAttributeBytes", "getAttributeRange", "getThumbnail", "getThumbnailBytes", "getThumbnailRange").forEach { m ->
-                runCatching {
-                    injectMember {
-                        method { name = m }.all()
-                        beforeHook {
-                            if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
-                                result = null
-                            }
-                        }
-                    }
-                }
-            }
-            runCatching {
-                injectMember {
-                    method { name = "getAttributeInt" }.all()
-                    beforeHook {
-                        if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
-                            result = args.getOrNull(1) as? Int ?: 0
-                        }
-                    }
-                }
-            }
-            runCatching {
-                injectMember {
-                    method { name = "getAttributeDouble" }.all()
-                    beforeHook {
-                        if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
-                            result = args.getOrNull(1) as? Double ?: 0.0
-                        }
-                    }
-                }
-            }
-            listOf("getLatLong", "hasThumbnail", "hasAttribute").forEach { m ->
-                runCatching {
-                    injectMember {
-                        method { name = m }.all()
-                        beforeHook {
-                            if (with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }) {
-                                result = false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        "android.media.MediaMetadataRetriever".toClassOrNull()?.hook {
-            runCatching {
-                injectMember {
-                    method { name = "extractMetadata"; paramCount = 1 }
-                    beforeHook {
-                        val keyCode = args.firstOrNull() as? Int ?: return@beforeHook
-                        if (keyCode in SENSITIVE_RETRIEVER_KEYS &&
-                            with(SystemCaller) { param.isAlbumMetadataBlockedForPkg(pkg) }
-                        ) {
-                            result = null
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /**
- * 计算图片文件中所有 Metadata 所在的 `[start, end)` 字节区间，保持图像像素与容器结构合法可解码。
+ * 计算图片、视频与实况照片文件中所有 Metadata 所在的 `[start, end)` 字节区间，保持像素与音视频容器结构合法可解码。
  */
 internal object ImageMetadataRedactor {
 
-    /** 仅保留图像像素解码必需的 TIFF/DNG 结构性标签，其余全部 EXIF/GPS/XMP/设备标签一律纳入抹除。 */
     private val STRUCTURAL_TIFF_TAGS = setOf(
         "ImageWidth",
         "ImageLength",
@@ -777,10 +1104,11 @@ internal object ImageMetadataRedactor {
     private val ISOBMFF_IMAGE_BRANDS = setOf(
         "heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1", "avif", "avis", "crx ",
     )
-    private val ISO_CONTAINER_BOXES = setOf("moov", "trak", "edts", "mdia", "udta")
+    private val ISO_CONTAINER_BOXES = setOf("moov", "trak", "edts", "mdia", "udta", "moof", "traf")
     private val ISO_HEADER_TIME_BOXES = setOf("mvhd", "tkhd", "mdhd")
     private val ISO_LEAF_METADATA_BOXES = setOf(
-        "\u00A9xyz", "loci", "gps ", "gps0", "XMP_", "xml ",
+        "\u00A9xyz", "xyz ", "loci", "gps ", "gps0", "XMP_", "XMP ", "xml ", "bxml",
+        "exif", "Exif", "smta", "SDLN",
         "\u00A9day", "\u00A9mak", "\u00A9mod", "\u00A9swr", "\u00A9ART", "\u00A9cmt",
         "\u00A9wrt", "\u00A9nam", "\u00A9alb", "\u00A9gen", "\u00A9cpy",
         "auth", "titl", "dscp", "perf", "albm", "yrrc", "kywd", "cprt",
@@ -788,6 +1116,7 @@ internal object ImageMetadataRedactor {
     private val META_CHILD_BOXES = setOf(
         "hdlr", "keys", "ilst", "xml ", "bxml", "pitm", "iinf", "iloc", "iref", "idat", "dinf",
     )
+    private val ILST_SUB_BOXES = setOf("data", "mean", "name", "itif")
 
     fun computeRedactionRanges(file: File): LongArray {
         if (!file.isFile || !file.canRead()) return LongArray(0)
@@ -821,14 +1150,33 @@ internal object ImageMetadataRedactor {
             else -> return LongArray(0)
         }
 
-        // 对 PNG/WebP/JPEG 也叠加一次 ExifInterface 区间以确保内嵌 XMP/子 IFD 无遗漏
-        if (isJpeg(magic) || isPng(magic) || isWebp(magic)) {
-            if (rawRanges.isEmpty()) {
-                collectExifInterfaceRanges(fd, fileSize, rawRanges)
-            }
+        if ((isJpeg(magic) || isPng(magic) || isWebp(magic)) && rawRanges.isEmpty()) {
+            collectExifInterfaceRanges(fd, fileSize, rawRanges)
         }
 
         return normalizeRanges(rawRanges, fileSize)
+    }
+
+    /** 检查待抹除区间是否仍存在非零字节；若底层 FUSE 已完成清零则无需重复创建代理描述符。 */
+    fun hasAnyNonZeroInRanges(fd: FileDescriptor, ranges: LongArray): Boolean {
+        if (ranges.isEmpty()) return false
+        val probeBuf = ByteArray(4096)
+        var i = 0
+        while (i + 1 < ranges.size) {
+            var cur = ranges[i]
+            val end = ranges[i + 1]
+            while (cur < end) {
+                val len = minOf(probeBuf.size.toLong(), end - cur).toInt()
+                val n = runCatching { Os.pread(fd, probeBuf, 0, len, cur) }.getOrDefault(0)
+                if (n <= 0) break
+                for (k in 0 until n) {
+                    if (probeBuf[k] != 0.toByte()) return true
+                }
+                cur += n
+            }
+            i += 2
+        }
+        return false
     }
 
     private fun isJpeg(b: ByteArray): Boolean =
@@ -849,7 +1197,6 @@ internal object ImageMetadataRedactor {
     private fun isWebp(b: ByteArray): Boolean =
         ascii(b, 0, 4) == "RIFF" && ascii(b, 8, 4) == "WEBP"
 
-    /** 覆盖 HEIC/AVIF 图像容器以及 MP4/MOV/M4V/3GP 视频与实况照片容器。 */
     private fun isIsoContainer(b: ByteArray): Boolean =
         ascii(b, 4, 4) == "ftyp"
 
@@ -862,11 +1209,6 @@ internal object ImageMetadataRedactor {
             (b0 == 0x4D && b1 == 0x4D && b2 == 0x00 && (b3 == 0x2A || b3 == 0x4F))
     }
 
-    /**
-     * JPEG：保留 `FF Ex Lh Ll` 4 字节段头以及色彩解码必需的 `APP0`(JFIF)、`APP2`(ICC_PROFILE)、
-     * `APP14`(Adobe 色彩变换)，将 `APP1`(EXIF/XMP)、`APP3..APP13`(含 IPTC/Photoshop)、`APP15`、`COM`
-     * 的段载荷全部清零。文件长度与后续 DQT/SOF/SOS 不变，100% 合法可解码。
-     */
     private fun collectJpegMetadataRanges(
         fd: FileDescriptor,
         fileSize: Long,
@@ -878,14 +1220,12 @@ internal object ImageMetadataRedactor {
         while (pos + 4 <= fileSize && safety++ < 4096) {
             if (Os.pread(fd, buf, 0, 4, pos) < 2) break
             if ((buf[0].toInt() and 0xFF) != 0xFF) break
-            var marker = buf[1].toInt() and 0xFF
+            val marker = buf[1].toInt() and 0xFF
             if (marker == 0xFF) {
                 pos += 1
                 continue
             }
-            // SOS(0xDA) 或 EOI(0xD9)：进入压缩像素流或结束
             if (marker == 0xDA || marker == 0xD9) break
-            // 无长度独立标记：TEM(0x01)、RST0..RST7(0xD0..0xD7)、SOI(0xD8)
             if (marker == 0x01 || marker in 0xD0..0xD8) {
                 pos += 2
                 continue
@@ -895,17 +1235,17 @@ internal object ImageMetadataRedactor {
             if (segLen < 2) break
             val payloadStart = pos + 4
             val segEnd = (pos + 2 + segLen).coerceAtMost(fileSize)
-            val isMetadataSegment = marker == 0xE1 || // APP1: EXIF / XMP
-                marker in 0xE3..0xED ||               // APP3..APP13: IPTC / Ducky / Vendor
-                marker == 0xEF ||                     // APP15
-                marker == 0xFE                        // COM: Comment
+            val isMetadataSegment = marker == 0xE1 ||
+                marker in 0xE3..0xED ||
+                marker == 0xEF ||
+                marker == 0xFE
             if (isMetadataSegment && segEnd > payloadStart) {
                 out.add(payloadStart until segEnd)
             }
             pos += 2L + segLen
         }
 
-        // 动态照片 / 实况照片（Motion Photo / MicroVideo / Live Photo）：扫描 JPEG 尾部内嵌的 MP4 视频流并同步抹除其容器元数据
+        // 动态照片 / 实况照片（Motion Photo / MicroVideo / Live Photo）：扫描 JPEG 尾部内嵌 MP4 流并抹除其容器元数据
         findEmbeddedMp4Offset(fd, pos, fileSize)?.let { mp4Offset ->
             collectIsoMediaMetadataRanges(fd, mp4Offset, fileSize, out, 0)
         }
@@ -916,6 +1256,7 @@ internal object ImageMetadataRedactor {
         val scanStart = maxOf(fromPos.coerceAtLeast(2L), fileSize - maxTailScan)
         if (fileSize - scanStart < 24L) return null
         val chunk = ByteArray(64 * 1024)
+        val nextHdr = ByteArray(8)
         var cursor = scanStart
         while (cursor + 12L <= fileSize) {
             val toRead = minOf(chunk.size.toLong(), fileSize - cursor).toInt()
@@ -930,8 +1271,12 @@ internal object ImageMetadataRedactor {
                 ) {
                     val ftypSize = u32be(chunk, i - 4)
                     val boxStart = cursor + (i - 4).toLong()
-                    if (ftypSize in 16L..512L && boxStart + ftypSize <= fileSize) {
-                        return boxStart
+                    val nextBoxPos = boxStart + ftypSize
+                    if (ftypSize in 12L..512L && nextBoxPos + 8L <= fileSize) {
+                        val m = runCatching { Os.pread(fd, nextHdr, 0, 8, nextBoxPos) }.getOrDefault(0)
+                        if (m == 8 && isPrintableFourCc(nextHdr, 4)) {
+                            return boxStart
+                        }
                     }
                 }
                 i++
@@ -942,7 +1287,14 @@ internal object ImageMetadataRedactor {
         return null
     }
 
-    /** PNG：清零辅助元数据块 `eXIf`、`tEXt`、`zTXt`、`iTXt`、`tIME` 的数据区。 */
+    private fun isPrintableFourCc(b: ByteArray, offset: Int): Boolean {
+        for (k in 0 until 4) {
+            val c = b[offset + k].toInt() and 0xFF
+            if (c !in 0x20..0x7E) return false
+        }
+        return true
+    }
+
     private fun collectPngMetadataRanges(
         fd: FileDescriptor,
         fileSize: Long,
@@ -964,7 +1316,6 @@ internal object ImageMetadataRedactor {
         }
     }
 
-    /** WebP (RIFF)：清零 `EXIF` 与 `XMP ` chunk 的数据区，保持 RIFF chunk 结构完整。 */
     private fun collectWebpMetadataRanges(
         fd: FileDescriptor,
         fileSize: Long,
@@ -986,7 +1337,6 @@ internal object ImageMetadataRedactor {
         }
     }
 
-    /** HEIC/AVIF/TIFF/DNG：利用框架 `ExifInterface.getAttributeRange` 精确定位所有非结构性元数据值字节。 */
     private fun collectExifInterfaceRanges(
         fd: FileDescriptor,
         fileSize: Long,
@@ -1015,13 +1365,6 @@ internal object ImageMetadataRedactor {
         }
     }
 
-    /**
-     * MP4 / MOV / 3GP / M4V / HEIC / AVIF 容器递归脱敏：
-     * - 保留 `mdat`、`stbl`、`tkhd` 宽高矩阵以及 `mvhd`/`mdhd` 的 `timescale`/`duration`，确保视频与实况照片正常播放；
-     * - 抹除 `mvhd`/`tkhd`/`mdhd` 中的 `creation_time` 与 `modification_time`；
-     * - 抹除 `udta`/`meta`/`ilst` 中的 GPS 坐标（`©xyz`/`loci`/`ISO6709`）、拍摄厂商/机型（`com.android.manufacturer`/`model`、
-     *   `com.apple.quicktime.make`/`model`）、XMP/`uuid` 等全部敏感标签载荷。
-     */
     private fun collectIsoMediaMetadataRanges(
         fd: FileDescriptor,
         startPos: Long,
@@ -1029,7 +1372,7 @@ internal object ImageMetadataRedactor {
         out: MutableList<LongRange>,
         depth: Int,
     ) {
-        if (depth > 6 || endPos - startPos < 8L) return
+        if (depth > 7 || endPos - startPos < 8L) return
         val hdr = ByteArray(32)
         var pos = startPos
         var safety = 0
@@ -1056,7 +1399,6 @@ internal object ImageMetadataRedactor {
                     collectIsoMediaMetadataRanges(fd, payloadStart, boxEnd, out, depth + 1)
                 }
                 boxType == "meta" -> {
-                    // 兼容 QuickTime `meta`（直接含子 box）与 ISO FullBox `meta`（前 4 字节 version+flags）
                     val childOffset = if (n >= headerLen.toInt() + 8 &&
                         ascii(hdr, headerLen.toInt() + 4, 4) in META_CHILD_BOXES
                     ) {
@@ -1074,14 +1416,14 @@ internal object ImageMetadataRedactor {
                 boxType in ISO_HEADER_TIME_BOXES -> {
                     if (n >= headerLen.toInt() + 1) {
                         val version = hdr[headerLen.toInt()].toInt() and 0xFF
-                        val timeStart = payloadStart + 4L // 跳过 version(1) + flags(3)
+                        val timeStart = payloadStart + 4L
                         val timeEnd = if (version == 1) timeStart + 16L else timeStart + 8L
                         if (timeEnd <= boxEnd) {
                             out.add(timeStart until timeEnd)
                         }
                     }
                 }
-                boxType in ISO_LEAF_METADATA_BOXES -> {
+                boxType in ISO_LEAF_METADATA_BOXES || boxType.startsWith("\u00A9") -> {
                     if (boxEnd > payloadStart) {
                         out.add(payloadStart until boxEnd)
                     }
@@ -1094,7 +1436,6 @@ internal object ImageMetadataRedactor {
         }
     }
 
-    /** 清零 QuickTime / MP4 `ilst` 各元数据条目下 `data` 子 box 的值区域（保留 16 字节 `data` 头以维持容器解析合法）。 */
     private fun collectIlstDataRanges(
         fd: FileDescriptor,
         startPos: Long,
@@ -1112,15 +1453,22 @@ internal object ImageMetadataRedactor {
 
             var childPos = itemPos + 8L
             var childSafety = 0
+            var recognizedSubBox = false
             while (childPos + 8L <= itemEnd && childSafety++ < 64) {
                 if (runCatching { Os.pread(fd, hdr, 0, 8, childPos) }.getOrDefault(0) < 8) break
                 val childSize = u32be(hdr, 0)
                 val childType = ascii(hdr, 4, 4)
-                if (childSize < 8L || childPos + childSize > itemEnd) break
+                if (childSize < 8L || childPos + childSize > itemEnd || childType !in ILST_SUB_BOXES) {
+                    break
+                }
+                recognizedSubBox = true
                 if (childType == "data" && childSize > 16L) {
                     out.add((childPos + 16L) until (childPos + childSize))
                 }
                 childPos += childSize
+            }
+            if (!recognizedSubBox && itemEnd > itemPos + 8L) {
+                out.add((itemPos + 8L) until itemEnd)
             }
             itemPos = itemEnd
         }
