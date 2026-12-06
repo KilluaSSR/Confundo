@@ -14,6 +14,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.HideImage
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -246,6 +248,106 @@ class MagneticSensorExceptionsEntry @Inject constructor(
         onClick = {
             navigator.navigate(
                 GeneratedRoutes.privacyExceptionsPage(PrivacyFeature.MAGNETIC_SENSOR.id),
+            )
+        },
+    )
+}
+
+@SpiImpl
+class LightSensorUserSwitchEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_light_sensor_title)
+    override val order = 30
+    override fun model() = SettingsItemModel.Switch(
+        definition = ConfundoSettings.blockLightSensorUser,
+        title = context.getString(R.string.privacy_block_light_sensor_user),
+        icon = Icons.Rounded.LightMode,
+        accent = SettingsAccent.Primary,
+    )
+}
+
+@SpiImpl
+class LightSensorSystemSwitchEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_light_sensor_title)
+    override val order = 31
+    override fun model() = SettingsItemModel.Switch(
+        definition = ConfundoSettings.blockLightSensorSystem,
+        title = context.getString(R.string.privacy_block_light_sensor_system),
+        icon = Icons.Rounded.LightMode,
+        accent = SettingsAccent.Tertiary,
+    )
+}
+
+@SpiImpl
+class LightSensorExceptionsEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val navigator: Navigator,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_light_sensor_title)
+    override val order = 32
+    override fun model() = SettingsItemModel.Navigation(
+        title = context.getString(R.string.privacy_exceptions_title),
+        icon = Icons.Rounded.Apps,
+        accent = SettingsAccent.Secondary,
+        onClick = {
+            navigator.navigate(
+                GeneratedRoutes.privacyExceptionsPage(PrivacyFeature.LIGHT_SENSOR.id),
+            )
+        },
+    )
+}
+
+@SpiImpl
+class AudioStateUserSwitchEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_audio_state_title)
+    override val order = 40
+    override fun model() = SettingsItemModel.Switch(
+        definition = ConfundoSettings.blockAudioStateUser,
+        title = context.getString(R.string.privacy_block_audio_state_user),
+        icon = Icons.Rounded.MicOff,
+        accent = SettingsAccent.Primary,
+    )
+}
+
+@SpiImpl
+class AudioStateSystemSwitchEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_audio_state_title)
+    override val order = 41
+    override fun model() = SettingsItemModel.Switch(
+        definition = ConfundoSettings.blockAudioStateSystem,
+        title = context.getString(R.string.privacy_block_audio_state_system),
+        icon = Icons.Rounded.MicOff,
+        accent = SettingsAccent.Tertiary,
+    )
+}
+
+@SpiImpl
+class AudioStateExceptionsEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val navigator: Navigator,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_audio_state_title)
+    override val order = 42
+    override fun model() = SettingsItemModel.Navigation(
+        title = context.getString(R.string.privacy_exceptions_title),
+        icon = Icons.Rounded.Apps,
+        accent = SettingsAccent.Secondary,
+        onClick = {
+            navigator.navigate(
+                GeneratedRoutes.privacyExceptionsPage(PrivacyFeature.AUDIO_STATE.id),
             )
         },
     )

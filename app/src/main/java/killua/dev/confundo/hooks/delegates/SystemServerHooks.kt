@@ -32,6 +32,8 @@ object SystemServerHooks : HookDelegate {
     private const val SERVICE_WIFI = "wifi"
     private const val SERVICE_BLUETOOTH = "bluetooth_manager"
     private const val SERVICE_INPUT = "input"
+    private const val SERVICE_AUDIO = "audio"
+    private const val SERVICE_USB = "usb"
     private const val REDACTED_MAC = "02:00:00:00:00:00"
     private const val UNKNOWN_SSID = "<unknown ssid>"
 
@@ -57,6 +59,8 @@ object SystemServerHooks : HookDelegate {
         whenServiceReady(SERVICE_WIFI) { clazz -> with(param) { hookWifi(clazz) } }
         whenServiceReady(SERVICE_BLUETOOTH) { clazz -> with(param) { hookBluetooth(clazz) } }
         whenServiceReady(SERVICE_INPUT) { clazz -> with(param) { hookInput(clazz) } }
+        whenServiceReady(SERVICE_AUDIO) { clazz -> with(param) { hookAudio(clazz) } }
+        whenServiceReady(SERVICE_USB) { clazz -> with(param) { hookUsb(clazz) } }
     }
 
     private fun PackageParam.configuredCaller(): Map<String, String>? =
@@ -240,6 +244,7 @@ object SystemServerHooks : HookDelegate {
     // ---- PackageManagerService -------------------------------------------
 
     private fun PackageParam.hookPackageInfo() {
+        val param = this
         val classes = listOf(
             "com.android.server.pm.PackageManagerService",
             "com.android.server.pm.PackageManagerService\$IPackageManagerImpl",
@@ -252,10 +257,61 @@ object SystemServerHooks : HookDelegate {
                     try {
                         injectMember {
                             method { name = "getPackageInfo"; paramCount = count }
+                            beforeHook {
+                                val fields = with(param) { configuredCaller() } ?: return@beforeHook
+                                if (!fields.isTrue(FieldKeys.HIDE_ENV_TRACES)) return@beforeHook
+                                val targetPkg = args.firstOrNull() as? String ?: return@beforeHook
+                                val callerPkgs = with(param) {
+                                    with(SystemCaller) { resolvePackagesForUid(android.os.Binder.getCallingUid()) }
+                                }
+                                if (targetPkg !in callerPkgs && targetPkg in EnvironmentHooks.SENSITIVE_PACKAGES) {
+                                    result = null
+                                }
+                            }
                             afterHook {
-                                val fields = configuredCaller() ?: return@afterHook
+                                val fields = with(param) { configuredCaller() } ?: return@afterHook
                                 val info = result as? PackageInfo ?: return@afterHook
                                 patchPackageInfo(info, fields)
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                (1..3).forEach { count ->
+                    try {
+                        injectMember {
+                            method { name = "getInstallerPackageName"; paramCount = count }
+                            afterHook {
+                                val fields = with(param) { configuredCaller() } ?: return@afterHook
+                                val installer = fields[FieldKeys.INSTALL_SOURCE]?.takeIf { it.isNotBlank() }
+                                    ?: return@afterHook
+                                val targetPkg = args.firstOrNull() as? String
+                                val callerPkgs = with(param) {
+                                    with(SystemCaller) { resolvePackagesForUid(android.os.Binder.getCallingUid()) }
+                                }
+                                if (targetPkg == null || targetPkg in callerPkgs) {
+                                    result = installer
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+
+                    try {
+                        injectMember {
+                            method { name = "getInstallSourceInfo"; paramCount = count }
+                            afterHook {
+                                val fields = with(param) { configuredCaller() } ?: return@afterHook
+                                val installer = fields[FieldKeys.INSTALL_SOURCE]?.takeIf { it.isNotBlank() }
+                                    ?: return@afterHook
+                                val targetPkg = args.firstOrNull() as? String
+                                val callerPkgs = with(param) {
+                                    with(SystemCaller) { resolvePackagesForUid(android.os.Binder.getCallingUid()) }
+                                }
+                                if (targetPkg == null || targetPkg in callerPkgs) {
+                                    GoogleHooks.buildInstallSourceInfo(installer, result)?.let { result = it }
+                                }
                             }
                         }
                     } catch (_: Throwable) {
@@ -266,6 +322,11 @@ object SystemServerHooks : HookDelegate {
     }
 
     private fun patchPackageInfo(info: PackageInfo, fields: Map<String, String>) {
+        if (fields.isTrue(FieldKeys.HIDE_ENV_TRACES) || fields[FieldKeys.ADB_ENABLED]?.toBooleanStrictOrNull() == false) {
+            info.applicationInfo?.let { ai ->
+                ai.flags = ai.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE.inv()
+            }
+        }
         fields[FieldKeys.ACTIVATION_TIME]?.toLongOrNull()?.let {
             info.firstInstallTime = it
             info.lastUpdateTime = it
@@ -333,6 +394,34 @@ object SystemServerHooks : HookDelegate {
                     }
                 }
             } catch (_: Throwable) {
+            }
+
+            (0..2).forEach { count ->
+                try {
+                    injectMember {
+                        method { name = "getActiveNetworkInfo"; paramCount = count }
+                        afterHook {
+                            val fields = configuredCaller() ?: return@afterHook
+                            if (!fields.isTrue(FieldKeys.HIDE_VPN)) return@afterHook
+                            @Suppress("DEPRECATION")
+                            val info = result as? NetworkInfo ?: return@afterHook
+                            @Suppress("DEPRECATION")
+                            if (info.type == ConnectivityManager.TYPE_VPN) result = null
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+
+                try {
+                    injectMember {
+                        method { name = "getDefaultProxy"; paramCount = count }
+                        afterHook {
+                            val fields = configuredCaller() ?: return@afterHook
+                            if (fields.isTrue(FieldKeys.HIDE_VPN)) result = null
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -425,6 +514,65 @@ object SystemServerHooks : HookDelegate {
                         val specs = WirelessAndPeripheralHooks.parseInputDeviceSpecs(raw)
                         val copy = cloneInputDevice(dev) ?: return@afterHook
                         result = WirelessAndPeripheralHooks.patchInputDeviceIfAllowed(copy, null, specs)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ---- AudioService ----------------------------------------------------
+
+    private fun PackageParam.hookAudio(clazz: Class<*>) {
+        val param = this
+        clazz.hook {
+            try {
+                injectMember {
+                    method { name = "getMode"; emptyParam() }
+                    afterHook {
+                        val uid = android.os.Binder.getCallingUid()
+                        if (!with(param) { with(SystemCaller) { isAudioStateBlockedForUid(uid) } }) {
+                            return@afterHook
+                        }
+                        val mode = result as? Int ?: return@afterHook
+                        if (mode != android.media.AudioManager.MODE_NORMAL) {
+                            result = android.media.AudioManager.MODE_NORMAL
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+
+            try {
+                injectMember {
+                    method { name = "getActiveRecordingConfigurations"; emptyParam() }
+                    afterHook {
+                        val uid = android.os.Binder.getCallingUid()
+                        if (with(param) { with(SystemCaller) { isAudioStateBlockedForUid(uid) } }) {
+                            result = wrapListForReturnType(emptyList<Any>(), method.returnType)
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ---- UsbService ------------------------------------------------------
+
+    private fun PackageParam.hookUsb(clazz: Class<*>) {
+        val param = this
+        clazz.hook {
+            try {
+                injectMember {
+                    method { name = "getDeviceList"; paramCount = 1 }
+                    afterHook {
+                        val fields = with(param) { configuredCaller() } ?: return@afterHook
+                        val shouldHide = fields.spoof(FieldKeys.INPUT_DEVICES) != null ||
+                            fields.spoof(FieldKeys.AUDIO_DEVICES) != null ||
+                            fields[FieldKeys.ADB_ENABLED]?.toBooleanStrictOrNull() == false
+                        if (!shouldHide) return@afterHook
+                        (args.firstOrNull() as? Bundle)?.clear()
                     }
                 }
             } catch (_: Throwable) {

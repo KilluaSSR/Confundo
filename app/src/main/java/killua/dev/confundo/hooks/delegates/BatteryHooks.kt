@@ -41,7 +41,7 @@ object BatteryHooks : HookDelegate {
         }
         val chargeCounterUah: Long? = capacityMah?.toLong()?.times(1000L)
 
-        // PowerProfile.getAveragePower("battery.capacity") -> 设计容量(mAh)
+        // PowerProfile.getAveragePower("battery.capacity") & getBatteryCapacity() -> 设计容量(mAh)
         capacityMah?.let { cap ->
             "com.android.internal.os.PowerProfile".toClassOrNull()?.hook {
                 try {
@@ -54,6 +54,12 @@ object BatteryHooks : HookDelegate {
                         }
                     }
                 } catch (_: NoSuchMethodError) {}
+                runCatching {
+                    injectMember {
+                        method { name = "getBatteryCapacity"; emptyParam() }
+                        afterHook { result = cap.toDouble() }
+                    }
+                }
             }
         }
 

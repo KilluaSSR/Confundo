@@ -197,6 +197,80 @@ object TelephonyHooks : HookDelegate {
                 } catch (_: Exception) {
                 }
             }
+
+            val hasSimSpoof = listOf(
+                FieldKeys.NETWORK_OPERATOR,
+                FieldKeys.NETWORK_OPERATOR_NAME,
+                FieldKeys.SIM_COUNTRY,
+                FieldKeys.IMSI,
+                FieldKeys.ICCID,
+                FieldKeys.PHONE_NUMBER,
+            ).any { fields.spoof(it) != null }
+            if (hasSimSpoof) {
+                runCatching {
+                    injectMember {
+                        method { name = "getSimState"; emptyParam() }
+                        beforeHook { result = android.telephony.TelephonyManager.SIM_STATE_READY }
+                    }
+                }
+                runCatching {
+                    injectMember {
+                        method { name = "getSimState"; param(Int::class.java) }
+                        afterHook {
+                            val slot = args.firstOrNull() as? Int ?: 0
+                            if (slot == 0) result = android.telephony.TelephonyManager.SIM_STATE_READY
+                        }
+                    }
+                }
+                runCatching {
+                    injectMember {
+                        method { name = "hasIccCard"; emptyParam() }
+                        beforeHook { result = true }
+                    }
+                }
+                runCatching {
+                    injectMember {
+                        method { name = "hasIccCard"; param(Int::class.java) }
+                        afterHook {
+                            val slot = args.firstOrNull() as? Int ?: 0
+                            if (slot == 0) result = true
+                        }
+                    }
+                }
+                listOf("getPhoneCount", "getActiveModemCount").forEach { countMethod ->
+                    runCatching {
+                        injectMember {
+                            method { name = countMethod; emptyParam() }
+                            afterHook {
+                                val cur = result as? Int ?: 0
+                                if (cur < 1) result = 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (listOf(
+                FieldKeys.NETWORK_OPERATOR,
+                FieldKeys.NETWORK_OPERATOR_NAME,
+                FieldKeys.SIM_COUNTRY,
+                FieldKeys.IMSI,
+                FieldKeys.ICCID,
+                FieldKeys.PHONE_NUMBER,
+            ).any { fields.spoof(it) != null }
+        ) {
+            "android.telephony.SubscriptionManager".toClassOrNull()?.hook {
+                runCatching {
+                    injectMember {
+                        method { name = "getActiveSubscriptionInfoCount"; emptyParam() }
+                        afterHook {
+                            val cur = result as? Int ?: 0
+                            if (cur < 1) result = 1
+                        }
+                    }
+                }
+            }
         }
 
         subInfoClass?.hook {

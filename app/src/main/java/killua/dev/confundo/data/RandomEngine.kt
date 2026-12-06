@@ -1,6 +1,7 @@
 package killua.dev.confundo.data
 
 import android.os.Build
+import android.os.SystemClock
 import killua.dev.confundo.ui.pages.home.FieldKeys
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -87,7 +88,7 @@ object RandomEngine {
             BatteryStatus.DISCHARGING, BatteryStatus.NOT_CHARGING -> BatteryPlugged.UNPLUGGED
         }
 
-        // 版本随机化：落在 [本机真实值, 上限] 区间内，绝不低于本机真实值，也不超过上限。
+        // 版本随机化：落在 [本机真实值, 上限] 区间内。
         val realSdk = Build.VERSION.SDK_INT
         val realCores = Runtime.getRuntime().availableProcessors()
         val cpuCores = if (p.cpuCores == realCores) {
@@ -105,7 +106,7 @@ object RandomEngine {
 
         return buildMap {
             put(FieldKeys.DEVICE_ID, randomHex(16))
-            put(FieldKeys.ANDROID_ID, randomHex(16))
+            put(FieldKeys.ANDROID_ID, generateAndroidId())
             put(FieldKeys.DEVICE_NAME, randomAlphaNum(10))
             put(FieldKeys.SERIAL, randomAlphaNum(12))
             put(FieldKeys.IMEI, generateImei())
@@ -159,6 +160,7 @@ object RandomEngine {
             put(FieldKeys.DEV_OPTIONS_ENABLED, "false")
             put(FieldKeys.ADB_ENABLED, "false")
             put(FieldKeys.ADB_WIFI_ENABLED, "false")
+            put(FieldKeys.HIDE_ENV_TRACES, "true")
 
             put(FieldKeys.RAM, "$ramGb GB")
             put(FieldKeys.CPU_CORES, cpuCores.toString())
@@ -169,6 +171,7 @@ object RandomEngine {
             put(FieldKeys.MAX_REFRESH_RATE, "$refresh Hz")
             put(FieldKeys.INPUT_DEVICES, generateInputDevices(p.brand))
             put(FieldKeys.AUDIO_DEVICES, p.model)
+            put(FieldKeys.CAMERA_SPEC, p.defaultCameraSpec())
 
             put(FieldKeys.BATTERY, "${batteryCapacities.securePick()} mAh")
             put(FieldKeys.BATTERY_STATUS, batteryStatus.storage)
@@ -185,7 +188,8 @@ object RandomEngine {
                 put(FieldKeys.ACTIVATION_TIME, (now - daysMs(randomInt(30, 720))).toString())
             }
             if (includeBootTime) {
-                put(FieldKeys.BOOT_TIME, (now - hoursMs(randomInt(1, 2400))).toString())
+                val minBootHours = ((SystemClock.uptimeMillis() / 3_600_000L).toInt() + 2).coerceIn(2, 1200)
+                put(FieldKeys.BOOT_TIME, (now - hoursMs(randomInt(minBootHours, 2400))).toString())
             }
             put(FieldKeys.IS_24H, tf())
 
@@ -193,6 +197,7 @@ object RandomEngine {
             put(FieldKeys.GOOGLE_AD_ID, UUID.randomUUID().toString())
             put(FieldKeys.GMS_VERSION, randomVersionNotBelow(installedGmsVersion, FALLBACK_GMS_VERSION))
             put(FieldKeys.PLAY_STORE_VERSION, randomVersionNotBelow(installedPlayVersion, FALLBACK_PLAY_VERSION))
+            put(FieldKeys.INSTALL_SOURCE, "com.android.vending")
 
             put(FieldKeys.OPENGL_VERSION, p.openglVersion)
             put(FieldKeys.GL_RENDERER, p.glRenderer)
@@ -258,6 +263,14 @@ object RandomEngine {
 
     fun randomHex(length: Int): String =
         (1..length).joinToString("") { HEX[rng.nextInt(16)].toString() }
+
+    private fun generateAndroidId(): String {
+        var candidate = randomHex(16)
+        while (candidate == "9774d56d682e549c" || candidate.all { it == '0' }) {
+            candidate = randomHex(16)
+        }
+        return candidate
+    }
 
     private fun randomHexUpper(length: Int): String = randomHex(length).uppercase()
 

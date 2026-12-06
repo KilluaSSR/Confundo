@@ -42,6 +42,7 @@ object NativeHooks : HookDelegate {
             fields.spoof(FieldKeys.TIMEZONE)?.let { put("persist.sys.timezone", it) }
         }
         val hideVpn = fields[FieldKeys.HIDE_VPN]?.toBooleanStrictOrNull() == true
+        val hideEnvTraces = fields[FieldKeys.HIDE_ENV_TRACES]?.toBooleanStrictOrNull() == true
         val kernel = fields.spoof(FieldKeys.KERNEL).orEmpty()
         val kernelVersion = fields.spoof(FieldKeys.KERNEL_VERSION).orEmpty()
         val cpuCores = fields.spoof(FieldKeys.CPU_CORES)?.toIntOrNull() ?: 0
@@ -50,6 +51,15 @@ object NativeHooks : HookDelegate {
             ?.toLongOrNull()
             ?.times(1000)
             ?: 0L
+        val cpuModel = if (fields.spoof(FieldKeys.HARDWARE) != null || fields.spoof(FieldKeys.MODEL) != null) {
+            BuildProps.deriveCpuInfoHardwareLine(
+                hardware = fields.spoof(FieldKeys.HARDWARE),
+                glRenderer = fields.spoof(FieldKeys.GL_RENDERER),
+                brand = fields.spoof(FieldKeys.BRAND),
+            )
+        } else {
+            ""
+        }
         val memTotalBytes = parseSizeBytes(fields.spoof(FieldKeys.RAM), BYTES_PER_GIB)
         val storageTotalBytes = parseSizeBytes(fields.spoof(FieldKeys.STORAGE), BYTES_PER_GB)
         val storageFreeBytes = if (storageTotalBytes > 0) {
@@ -62,9 +72,16 @@ object NativeHooks : HookDelegate {
         } else {
             0L
         }
+        val glVendor = fields.spoof(FieldKeys.GL_VENDOR).orEmpty()
+        val glRenderer = fields.spoof(FieldKeys.GL_RENDERER).orEmpty()
+        val glVersion = fields.spoof(FieldKeys.OPENGL_VERSION).orEmpty()
+        val bootOffsetMs = SystemHooks.computeBootOffsetMs(fields)
         val hasNativeValues = kernel.isNotEmpty() || kernelVersion.isNotEmpty() ||
-            cpuCores > 0 || cpuMaxFreqKhz > 0 || memTotalBytes > 0 || storageTotalBytes > 0
-        if (props.isEmpty() && !hideVpn && !hasNativeValues) return
+            cpuCores > 0 || cpuMaxFreqKhz > 0 || cpuModel.isNotEmpty() ||
+            memTotalBytes > 0 || storageTotalBytes > 0 ||
+            glVendor.isNotEmpty() || glRenderer.isNotEmpty() || glVersion.isNotEmpty() ||
+            bootOffsetMs != 0L
+        if (props.isEmpty() && !hideVpn && !hideEnvTraces && !hasNativeValues) return
 
         if (!ensureLibrariesLoaded()) {
             YLog.warn("Confundo native libs not loaded, skip native spoof")
@@ -72,7 +89,7 @@ object NativeHooks : HookDelegate {
         }
 
         val cacheDir = writableCacheDir(packageName)
-        val vulkanName = fields.spoof(FieldKeys.GL_RENDERER).orEmpty()
+        val vulkanName = glRenderer
 
         val ok = runCatching {
             NativeBridge.nativeInstall(
@@ -83,11 +100,17 @@ object NativeHooks : HookDelegate {
                 kernelVersion = kernelVersion,
                 cpuCores = cpuCores,
                 cpuMaxFreqKhz = cpuMaxFreqKhz,
+                cpuModel = cpuModel,
                 memTotalBytes = memTotalBytes,
                 storageTotalBytes = storageTotalBytes,
                 storageFreeBytes = storageFreeBytes,
                 vulkanDeviceName = vulkanName,
+                glVendor = glVendor,
+                glRenderer = glRenderer,
+                glVersion = glVersion,
+                bootOffsetMs = bootOffsetMs,
                 hideVpn = hideVpn,
+                hideEnvTraces = hideEnvTraces,
             )
         }.getOrElse {
             YLog.error("nativeInstall failed", it)
@@ -108,7 +131,7 @@ object NativeHooks : HookDelegate {
     private const val BYTES_PER_GIB = 1024L * 1024L * 1024L
     private const val BYTES_PER_GB = 1000L * 1000L * 1000L
 
-    /** 目标 App 自身的可写缓存目录，仅用于 native 侧生成改写后的 build.prop / proc 文件（只读打开，不执行）。 */
+    /** 目标 App 自身的可写缓存目录，仅用于 native 侧生成改写后的 build.prop / proc 文件（只读打开）。 */
     private fun writableCacheDir(pkg: String): String {
         val dir = currentAppCacheDir() ?: "/data/data/$pkg/cache"
         return runCatching {

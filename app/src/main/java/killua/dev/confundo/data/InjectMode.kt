@@ -47,12 +47,14 @@ object SystemServerFields {
         FieldKeys.DEV_OPTIONS_ENABLED,
         FieldKeys.ADB_ENABLED,
         FieldKeys.ADB_WIFI_ENABLED,
+        FieldKeys.HIDE_ENV_TRACES,
         FieldKeys.INPUT_DEVICES,
         FieldKeys.STEP_COUNT,
         FieldKeys.BAROMETER,
         FieldKeys.ACTIVATION_TIME,
         FieldKeys.GMS_VERSION,
         FieldKeys.PLAY_STORE_VERSION,
+        FieldKeys.INSTALL_SOURCE,
     )
 
     fun supports(key: String): Boolean = key in keys

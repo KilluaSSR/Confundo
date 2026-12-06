@@ -85,6 +85,34 @@ object SettingsBindings {
             configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_MAGNETIC_SENSOR_SYSTEM, enabled)
         }
 
+    @Provides
+    @IntoSet
+    fun blockLightSensorUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockLightSensorUser) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_LIGHT_SENSOR_USER, enabled)
+        }
+
+    @Provides
+    @IntoSet
+    fun blockLightSensorSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockLightSensorSystem) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_LIGHT_SENSOR_SYSTEM, enabled)
+        }
+
+    @Provides
+    @IntoSet
+    fun blockAudioStateUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockAudioStateUser) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_AUDIO_STATE_USER, enabled)
+        }
+
+    @Provides
+    @IntoSet
+    fun blockAudioStateSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
+        bindSetting(ConfundoSettings.blockAudioStateSystem) { enabled ->
+            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_AUDIO_STATE_SYSTEM, enabled)
+        }
+
     /** 开机激活时间开关 → SP（关闭时全应用该字段强制 Disabled，Hook 进程与 UI 同步生效）。 */
     @Provides
     @IntoSet

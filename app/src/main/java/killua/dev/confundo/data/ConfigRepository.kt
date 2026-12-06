@@ -441,7 +441,7 @@ class ConfigRepository @Inject constructor(
         }
     }
 
-    /** 清空所有 App 的某个字段值（移除键值回到 Unset，不改动单应用禁用列表）。 */
+    /** 清空所有 App 的某个字段值（移除键值回到 Unset）。 */
     suspend fun clearFieldForAll(key: String) = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val pkgs = runCatching {

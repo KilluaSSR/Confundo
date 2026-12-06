@@ -9,7 +9,9 @@ import killua.dev.confundo.hooks.delegates.ActivationTimeHooks
 import killua.dev.confundo.hooks.delegates.AlbumMetadataHooks
 import killua.dev.confundo.hooks.delegates.BatteryHooks
 import killua.dev.confundo.hooks.delegates.BuildHooks
+import killua.dev.confundo.hooks.delegates.CameraHooks
 import killua.dev.confundo.hooks.delegates.DisplayHooks
+import killua.dev.confundo.hooks.delegates.EnvironmentHooks
 import killua.dev.confundo.hooks.delegates.GoogleHooks
 import killua.dev.confundo.hooks.delegates.GravityPrivacyHooks
 import killua.dev.confundo.hooks.delegates.HardwareHooks
@@ -70,6 +72,7 @@ object HookEntry : IYukiHookXposedInit {
             runCatching {
                 with(GravityPrivacyHooks) { applyInApp(pkg) }
                 with(AlbumMetadataHooks) { applyInApp(pkg) }
+                with(WirelessAndPeripheralHooks) { applyAudioStateInApp(pkg) }
             }.onFailure { YLog.error("Privacy in-app fallback failed", it) }
 
             val enabled = runCatching {
@@ -124,6 +127,7 @@ object HookEntry : IYukiHookXposedInit {
 
     private val delegates = listOf(
         NativeHooks,
+        EnvironmentHooks,
         VpnHooks,
         BuildHooks,
         SystemPropertiesHooks,
@@ -135,6 +139,7 @@ object HookEntry : IYukiHookXposedInit {
         MediaDrmHooks,
         NetworkHooks,
         WirelessAndPeripheralHooks,
+        CameraHooks,
         LocaleHooks,
         DisplayHooks,
         BatteryHooks,

@@ -94,15 +94,42 @@ object BuildProps {
             val tail = segments.getOrNull(2)?.split('/')
             put(tail?.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "user", "ro.build.type")
             put(tail?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "release-keys", "ro.build.tags")
-            put("unknown", "ro.bootloader", "ro.boot.bootloader")
+            val devPrefix = (fields.spoof(FieldKeys.DEVICE) ?: "bootloader")
+                .filter(Char::isLetterOrDigit)
+                .ifBlank { "bootloader" }
+            val incSuffix = (fields.spoof(FieldKeys.INCREMENTAL) ?: "100000")
+                .filter(Char::isLetterOrDigit)
+                .take(8)
+                .ifBlank { "100000" }
+            put("$devPrefix-$incSuffix", "ro.bootloader", "ro.boot.bootloader")
             put("localhost", "ro.build.host")
             put("android-build", "ro.build.user")
         }
 
-        put(fields.spoof(FieldKeys.MANUFACTURER), "ro.soc.manufacturer")
-        put(hardware, "ro.soc.model")
+        val socVendor = deriveSocManufacturer(
+            hardware = hardware,
+            glVendor = fields.spoof(FieldKeys.GL_VENDOR),
+            brand = fields.spoof(FieldKeys.BRAND),
+        )
+        if (hardware != null || fields.spoof(FieldKeys.MODEL) != null) {
+            put(socVendor, "ro.soc.manufacturer")
+        }
+        put(deriveSocModel(hardware, fields.spoof(FieldKeys.GL_RENDERER)), "ro.soc.model")
 
-        if (fields[FieldKeys.ADB_ENABLED]?.toBooleanStrictOrNull() == false) {
+        val hideEnv = fields[FieldKeys.HIDE_ENV_TRACES]?.toBooleanStrictOrNull() == true
+        val adbOff = fields[FieldKeys.ADB_ENABLED]?.toBooleanStrictOrNull() == false
+        if (hideEnv || adbOff || fields.spoof(FieldKeys.FINGERPRINT) != null) {
+            map["ro.debuggable"] = "0"
+            map["ro.secure"] = "1"
+            map["ro.boot.flash.locked"] = "1"
+            map["ro.boot.verifiedbootstate"] = "green"
+            map["ro.boot.vbmeta.device_state"] = "locked"
+            map["ro.boot.veritymode"] = "enforcing"
+            map["ro.kernel.qemu"] = "0"
+            map["ro.boot.qemu"] = "0"
+        }
+
+        if (adbOff) {
             map["init.svc.adbd"] = "stopped"
             map["sys.usb.state"] = "mtp"
             map["sys.usb.config"] = "mtp"
@@ -114,5 +141,48 @@ object BuildProps {
         }
 
         return map
+    }
+
+    fun deriveSocManufacturer(hardware: String?, glVendor: String?, brand: String?): String {
+        val hw = hardware?.lowercase().orEmpty()
+        val gv = glVendor?.lowercase().orEmpty()
+        val br = brand?.lowercase().orEmpty()
+        return when {
+            hw.startsWith("mt") || hw.contains("mediatek") -> "MediaTek"
+            hw in setOf("zuma", "zumapro", "gs201", "gs101", "tensor") || br == "google" -> "Google"
+            hw.startsWith("s5e") || hw.startsWith("exynos") -> "Samsung"
+            hw.startsWith("kirin") || hw.startsWith("hi") -> "HiSilicon"
+            hw.contains("qcom") || hw.startsWith("sm") || hw.startsWith("sdm") ||
+                hw.startsWith("msm") || gv.contains("qualcomm") -> "Qualcomm"
+            else -> "Qualcomm"
+        }
+    }
+
+    fun deriveSocModel(hardware: String?, glRenderer: String?): String? {
+        val hw = hardware?.trim()?.takeIf { it.isNotEmpty() }
+        val gl = glRenderer.orEmpty()
+        return when {
+            hw == "zuma" && gl.contains("MC12") -> "Tensor G4"
+            hw == "zuma" -> "Tensor G3"
+            hw == "gs201" -> "Tensor G2"
+            hw == "mt6989" -> "MT6989"
+            hw == "qcom" && gl.contains("750") -> "SM8650"
+            hw == "qcom" && gl.contains("740") -> "SM8550"
+            hw == "qcom" && gl.contains("730") -> "SM8450"
+            hw == "qcom" && gl.contains("619") -> "SM6375"
+            else -> hw
+        }
+    }
+
+    fun deriveCpuInfoHardwareLine(hardware: String?, glRenderer: String?, brand: String?): String {
+        val socVendor = deriveSocManufacturer(hardware, null, brand)
+        val socModel = deriveSocModel(hardware, glRenderer) ?: hardware.orEmpty()
+        return when (socVendor) {
+            "Qualcomm" -> "Qualcomm Technologies, Inc $socModel"
+            "MediaTek" -> socModel.uppercase()
+            "Google" -> "Google $socModel"
+            "Samsung" -> "Samsung $socModel"
+            else -> socModel.ifBlank { "Qualcomm Technologies, Inc SM8550" }
+        }
     }
 }

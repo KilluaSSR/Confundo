@@ -317,7 +317,6 @@ object OaidHooks : HookDelegate {
     /**
      * 3. 通用 AIDL Binder 通道（华为 HMS、荣耀、OPPO/OnePlus/Realme、三星、联想/Moto ZUI、华硕、酷派、中兴/MSA、Freeme）。
      * 通过拦截 `ServiceConnection.onServiceConnected` 并按远程 `IBinder.interfaceDescriptor` 精确包裹，
-     * 既不替换 `ServiceConnection` 实例（从而 100% 兼容 `unbindService`），也不依赖任何厂商本地 SDK 类名。
      */
     private fun PackageParam.hookVendorBinderConnections(
         oaid: String?,

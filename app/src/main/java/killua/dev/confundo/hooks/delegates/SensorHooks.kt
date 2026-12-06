@@ -1,97 +1,160 @@
 package killua.dev.confundo.hooks.delegates
 
 import android.hardware.Sensor
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.hardware.SensorManager
 import com.highcapable.yukihookapi.hook.param.PackageParam
 import killua.dev.confundo.hooks.HookDelegate
 import killua.dev.confundo.hooks.spoof
 import killua.dev.confundo.ui.pages.home.FieldKeys
 
-/**
- * 传感器 Hook：仅篡改 [Sensor] 的厂商字符串（私有字段 `mVendor`），
- */
 object SensorHooks : HookDelegate {
 
-    @Volatile
-    private var vendorFieldMissingLogged = false
-
-    /** 最近一次 getSensorList(TYPE_ALL) 允许暴露的传感器 type；null 表示尚未计算。 */
-    @Volatile
-    private var allowedTypes: Set<Int>? = null
+    private val realisticVendors = listOf(
+        "STMicroelectronics",
+        "Bosch",
+        "AKM",
+        "ams-OSRAM",
+        "TDK-Invensense",
+        "Qualcomm",
+    )
 
     override fun PackageParam.apply(fields: Map<String, String>) {
-        val vendor = fields.spoof(FieldKeys.SENSOR_VENDOR)
-        val count = fields.spoof(FieldKeys.SENSOR_COUNT)?.toIntOrNull()?.coerceAtLeast(0)
-        if (vendor == null && count == null) return
+        val targetCount = fields.spoof(FieldKeys.SENSOR_COUNT)?.toIntOrNull()?.takeIf { it > 0 }
+        val brandSeed = (fields.spoof(FieldKeys.BRAND) ?: fields.spoof(FieldKeys.MODEL) ?: "").hashCode()
 
-        "android.hardware.SensorManager".toClassOrNull()?.hook {
-            try {
-                injectMember {
-                    method { name = "getSensorList"; param(Int::class.java) }
-                    afterHook {
-                        val sensors = (result as? List<*>)?.filterIsInstance<Sensor>() ?: return@afterHook
-                        val type = args[0] as? Int
-                        val filtered = filterSensors(sensors, type, count)
-                        filtered.forEach { patchVendor(it, vendor) }
-                        if (count != null) result = filtered
-                    }
-                }
-            } catch (_: NoSuchMethodError) {}
+        val sensorVendorField = runCatching {
+            Sensor::class.java.getDeclaredField("mVendor").apply { isAccessible = true }
+        }.getOrNull()
+        val sensorNameField = runCatching {
+            Sensor::class.java.getDeclaredField("mName").apply { isAccessible = true }
+        }.getOrNull()
 
-            try {
-                injectMember {
-                    method { name = "getDefaultSensor"; param(Int::class.java) }
-                    afterHook {
-                        val sensor = result as? Sensor ?: return@afterHook
-                        val allowed = allowedTypes
-                        if (count != null && allowed != null && sensor.type !in allowed) {
-                            result = null
-                            return@afterHook
+        if (targetCount != null || brandSeed != 0) {
+            SensorManager::class.java.hook {
+                runCatching {
+                    injectMember {
+                        method {
+                            name = "getSensorList"
+                            param(Int::class.javaPrimitiveType!!)
                         }
-                        patchVendor(sensor, vendor)
-                    }
-                }
-            } catch (_: NoSuchMethodError) {}
-
-            try {
-                injectMember {
-                    method { name = "getDynamicSensorList"; param(Int::class.java) }
-                    afterHook {
-                        (result as? List<*>)?.forEach { s ->
-                            (s as? Sensor)?.let { patchVendor(it, vendor) }
+                        afterHook {
+                            @Suppress("UNCHECKED_CAST")
+                            val orig = result as? List<Sensor> ?: return@afterHook
+                            val type = args.firstOrNull() as? Int ?: Sensor.TYPE_ALL
+                            if (brandSeed != 0) {
+                                orig.forEachIndexed { idx, s ->
+                                    val (vendor, modelName) = realisticChipForSensor(s, idx, brandSeed)
+                                    if (sensorVendorField != null) {
+                                        runCatching { sensorVendorField.set(s, vendor) }
+                                    }
+                                    if (sensorNameField != null) {
+                                        runCatching { sensorNameField.set(s, modelName) }
+                                    }
+                                }
+                            }
+                            if (targetCount != null && type == Sensor.TYPE_ALL && orig.size > targetCount) {
+                                result = orig.take(targetCount)
+                            }
                         }
                     }
                 }
-            } catch (_: NoSuchMethodError) {}
+                runCatching {
+                    injectMember {
+                        method { name = "getDefaultSensor" }.all()
+                        afterHook {
+                            val s = result as? Sensor ?: return@afterHook
+                            if (brandSeed != 0) {
+                                val (vendor, modelName) = realisticChipForSensor(s, s.type, brandSeed)
+                                if (sensorVendorField != null) {
+                                    runCatching { sensorVendorField.set(s, vendor) }
+                                }
+                                if (sensorNameField != null) {
+                                    runCatching { sensorNameField.set(s, modelName) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val stepCount = fields.spoof(FieldKeys.STEP_COUNT)?.toFloatOrNull()
+        val barometerHpa = fields.spoof(FieldKeys.BAROMETER)
+            ?.replace(Regex("[^0-9.]"), "")
+            ?.toFloatOrNull()
+        if (stepCount == null && barometerHpa == null) return
+
+        "android.hardware.SystemSensorManager\$SensorEventQueue".toClassOrNull()?.hook {
+            runCatching {
+                injectMember {
+                    method { name = "dispatchSensorEvent" }.all()
+                    beforeHook {
+                        val values = args.getOrNull(1) as? FloatArray ?: return@beforeHook
+                        if (values.isEmpty()) return@beforeHook
+                        val handle = args.getOrNull(0) as? Int ?: return@beforeHook
+                        val sensor = resolveSensorByHandle(instanceOrNull, handle) ?: return@beforeHook
+                        when (sensor.type) {
+                            Sensor.TYPE_STEP_COUNTER -> if (stepCount != null) values[0] = stepCount
+                            Sensor.TYPE_PRESSURE -> if (barometerHpa != null) values[0] = barometerHpa
+                        }
+                    }
+                }
+            }
         }
     }
 
-    private fun filterSensors(sensors: List<Sensor>, type: Int?, count: Int?): List<Sensor> {
-        if (count == null) return sensors
-        if (type != Sensor.TYPE_ALL) {
-            val allowed = allowedTypes ?: return sensors
-            return sensors.filter { it.type in allowed }
+    private fun realisticChipForSensor(sensor: Sensor, index: Int, seed: Int): Pair<String, String> {
+        val pickAlt = ((index + kotlin.math.abs(seed)) % 2) == 1
+        return when (sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -> if (pickAlt) {
+                "Bosch" to "BMI323 Accelerometer"
+            } else {
+                "STMicroelectronics" to "LSM6DSO Accelerometer"
+            }
+            Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> if (pickAlt) {
+                "Bosch" to "BMI323 Gyroscope"
+            } else {
+                "STMicroelectronics" to "LSM6DSO Gyroscope"
+            }
+            Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED ->
+                "AKM" to "AK09918 Magnetometer"
+            Sensor.TYPE_LIGHT -> if (pickAlt) {
+                "Sensortek" to "STK33562 Ambient Light Sensor"
+            } else {
+                "ams-OSRAM" to "TCS3701 Ambient Light Sensor"
+            }
+            Sensor.TYPE_PROXIMITY -> "ams-OSRAM" to "TCS3701 Proximity Sensor"
+            Sensor.TYPE_PRESSURE -> "Bosch" to "BMP580 Pressure Sensor"
+            Sensor.TYPE_GRAVITY -> "Qualcomm" to "gravity"
+            Sensor.TYPE_LINEAR_ACCELERATION -> "Qualcomm" to "linear_acceleration"
+            Sensor.TYPE_ROTATION_VECTOR -> "Qualcomm" to "rotation_vector"
+            Sensor.TYPE_GAME_ROTATION_VECTOR -> "Qualcomm" to "game_rotation_vector"
+            Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> "Qualcomm" to "geomagnetic_rotation_vector"
+            Sensor.TYPE_STEP_COUNTER -> "Qualcomm" to "step_counter"
+            Sensor.TYPE_STEP_DETECTOR -> "Qualcomm" to "step_detector"
+            else -> {
+                val v = realisticVendors[kotlin.math.abs(index + seed) % realisticVendors.size]
+                val cleanName = sensor.name
+                    .replace(Regex("(?i)goldfish|ranchu|qemu|virtual|android"), "")
+                    .trim()
+                    .ifBlank { "oem_sensor_${sensor.type}" }
+                v to cleanName
+            }
         }
-        val target = if (count >= sensors.size) (sensors.size - 1).coerceAtLeast(0) else count
-        val selected = sensors.take(target)
-        allowedTypes = selected.map { it.type }.toSet()
-        return selected
     }
 
-    /** 反射改写 Sensor.mVendor；字段缺失安全跳过。 */
-    private fun patchVendor(sensor: Sensor, vendor: String?) {
-        if (vendor == null) return
-        try {
-            Sensor::class.java.getDeclaredField("mVendor").apply {
-                isAccessible = true
-                set(sensor, vendor)
-            }
-        } catch (_: NoSuchFieldException) {
-            if (!vendorFieldMissingLogged) {
-                vendorFieldMissingLogged = true
-                YLog.warn("Sensor.mVendor not found, skip sensor vendor spoof")
-            }
-        } catch (_: Exception) {
+    private fun resolveSensorByHandle(queueInstance: Any?, handle: Int): Sensor? = runCatching {
+        val q = queueInstance ?: return null
+        val mgrField = q.javaClass.superclass?.getDeclaredField("mManager")
+            ?: q.javaClass.getDeclaredField("mManager")
+        mgrField.isAccessible = true
+        val mgr = mgrField.get(q) ?: return null
+        val mapField = mgr.javaClass.getDeclaredField("mHandleToSensor").apply { isAccessible = true }
+        val map = mapField.get(mgr)
+        when (map) {
+            is Map<*, *> -> map[handle] as? Sensor
+            is android.util.SparseArray<*> -> map.get(handle) as? Sensor
+            else -> null
         }
-    }
+    }.getOrNull()
 }

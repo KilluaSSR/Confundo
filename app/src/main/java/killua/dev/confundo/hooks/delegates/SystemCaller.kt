@@ -50,6 +50,12 @@ internal object SystemCaller {
         val blockMagneticUser: Boolean,
         val blockMagneticSystem: Boolean,
         val magneticSensorExceptions: Set<String>,
+        val blockLightUser: Boolean,
+        val blockLightSystem: Boolean,
+        val lightSensorExceptions: Set<String>,
+        val blockAudioStateUser: Boolean,
+        val blockAudioStateSystem: Boolean,
+        val audioStateExceptions: Set<String>,
     )
 
     @Volatile
@@ -98,6 +104,24 @@ internal object SystemCaller {
         val magneticEx = DisabledFieldsCodec.decode(
             runCatching { global.getString(FieldKeys.MAGNETIC_SENSOR_EXCEPTIONS, "") }.getOrDefault("")
         )
+        val blockLightUser = runCatching {
+            global.getBoolean(FieldKeys.BLOCK_LIGHT_SENSOR_USER, false)
+        }.getOrDefault(false)
+        val blockLightSystem = runCatching {
+            global.getBoolean(FieldKeys.BLOCK_LIGHT_SENSOR_SYSTEM, false)
+        }.getOrDefault(false)
+        val lightEx = DisabledFieldsCodec.decode(
+            runCatching { global.getString(FieldKeys.LIGHT_SENSOR_EXCEPTIONS, "") }.getOrDefault("")
+        )
+        val blockAudioUser = runCatching {
+            global.getBoolean(FieldKeys.BLOCK_AUDIO_STATE_USER, false)
+        }.getOrDefault(false)
+        val blockAudioSystem = runCatching {
+            global.getBoolean(FieldKeys.BLOCK_AUDIO_STATE_SYSTEM, false)
+        }.getOrDefault(false)
+        val audioEx = DisabledFieldsCodec.decode(
+            runCatching { global.getString(FieldKeys.AUDIO_STATE_EXCEPTIONS, "") }.getOrDefault("")
+        )
         return PrivacySnapshot(
             timestampMs = now,
             blockAlbumUser = blockAlbumUser,
@@ -109,6 +133,12 @@ internal object SystemCaller {
             blockMagneticUser = blockMagneticUser,
             blockMagneticSystem = blockMagneticSystem,
             magneticSensorExceptions = magneticEx,
+            blockLightUser = blockLightUser,
+            blockLightSystem = blockLightSystem,
+            lightSensorExceptions = lightEx,
+            blockAudioStateUser = blockAudioUser,
+            blockAudioStateSystem = blockAudioSystem,
+            audioStateExceptions = audioEx,
         ).also { cachedPrivacy = it }
     }
 
@@ -220,6 +250,52 @@ internal object SystemCaller {
         return if (isSystem) snap.blockMagneticSystem else snap.blockMagneticUser
     }
 
+    fun PackageParam.isLightBlockedForUid(uid: Int): Boolean {
+        if (uid % 100_000 < 10_000) return false
+        val snap = privacySnapshot()
+        if (!snap.blockLightUser && !snap.blockLightSystem) return false
+        val pkgs = resolvePackagesForUid(uid)
+        if (pkgs.isEmpty()) return false
+        if (pkgs.any { it == BuildConfig.APPLICATION_ID || it in snap.lightSensorExceptions }) {
+            return false
+        }
+        val userId = uid / 100_000
+        val isSystem = pkgs.any { isSystemPackage(it, userId) }
+        return if (isSystem) snap.blockLightSystem else snap.blockLightUser
+    }
+
+    fun PackageParam.isLightBlockedForPkg(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == BuildConfig.APPLICATION_ID) return false
+        val snap = privacySnapshot()
+        if (!snap.blockLightUser && !snap.blockLightSystem) return false
+        if (pkg in snap.lightSensorExceptions) return false
+        val isSystem = isSystemPackage(pkg, Process.myUid() / 100_000)
+        return if (isSystem) snap.blockLightSystem else snap.blockLightUser
+    }
+
+    fun PackageParam.isAudioStateBlockedForUid(uid: Int): Boolean {
+        if (uid % 100_000 < 10_000) return false
+        val snap = privacySnapshot()
+        if (!snap.blockAudioStateUser && !snap.blockAudioStateSystem) return false
+        val pkgs = resolvePackagesForUid(uid)
+        if (pkgs.isEmpty()) return false
+        if (pkgs.any { it == BuildConfig.APPLICATION_ID || it in snap.audioStateExceptions }) {
+            return false
+        }
+        val userId = uid / 100_000
+        val isSystem = pkgs.any { isSystemPackage(it, userId) }
+        return if (isSystem) snap.blockAudioStateSystem else snap.blockAudioStateUser
+    }
+
+    fun PackageParam.isAudioStateBlockedForPkg(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == BuildConfig.APPLICATION_ID) return false
+        val snap = privacySnapshot()
+        if (!snap.blockAudioStateUser && !snap.blockAudioStateSystem) return false
+        if (pkg in snap.audioStateExceptions) return false
+        val isSystem = isSystemPackage(pkg, Process.myUid() / 100_000)
+        return if (isSystem) snap.blockAudioStateSystem else snap.blockAudioStateUser
+    }
+
     fun PackageParam.callerSensorOverridesForUid(uid: Int): SensorValueOverrides? {
         if (uid % 100_000 < 10_000) return null
         val packages = resolvePackagesForUid(uid)
@@ -277,7 +353,7 @@ internal object SystemCaller {
         return null
     }
 
-    /** 仅读取调用方 App 的 device_name，不要求 SYSTEM_SERVER 注入模式。 */
+    /** 仅读取调用方 App 的 device_name。 */
     fun PackageParam.callerDeviceName(): String? {
         val uid = Binder.getCallingUid()
         if (uid < 10_000) return null

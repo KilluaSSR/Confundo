@@ -9,7 +9,9 @@ import killua.dev.confundo.ui.pages.home.FieldKeys
 enum class PrivacyFeature(val id: String, val exceptionsSpKey: String) {
     ALBUM_METADATA("album_metadata", FieldKeys.ALBUM_METADATA_EXCEPTIONS),
     GRAVITY_SENSOR("gravity_sensor", FieldKeys.GRAVITY_SENSOR_EXCEPTIONS),
-    MAGNETIC_SENSOR("magnetic_sensor", FieldKeys.MAGNETIC_SENSOR_EXCEPTIONS);
+    MAGNETIC_SENSOR("magnetic_sensor", FieldKeys.MAGNETIC_SENSOR_EXCEPTIONS),
+    LIGHT_SENSOR("light_sensor", FieldKeys.LIGHT_SENSOR_EXCEPTIONS),
+    AUDIO_STATE("audio_state", FieldKeys.AUDIO_STATE_EXCEPTIONS);
 
     companion object {
         fun fromId(id: String?): PrivacyFeature =
@@ -52,6 +54,10 @@ object ConfundoSettings {
     val blockGravitySensorSystem = boolSetting("block_gravity_sensor_system", false)
     val blockMagneticSensorUser = boolSetting("block_magnetic_sensor_user", false)
     val blockMagneticSensorSystem = boolSetting("block_magnetic_sensor_system", false)
+    val blockLightSensorUser = boolSetting("block_light_sensor_user", false)
+    val blockLightSensorSystem = boolSetting("block_light_sensor_system", false)
+    val blockAudioStateUser = boolSetting("block_audio_state_user", false)
+    val blockAudioStateSystem = boolSetting("block_audio_state_system", false)
 
     val darkMode = enumSetting("dark_mode", DarkMode.System)
     val dynamicColor = boolSetting("dynamic_color", true)

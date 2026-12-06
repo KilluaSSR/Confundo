@@ -1,8 +1,5 @@
 package killua.dev.confundo.data
 
-/**
- * 与设备无关、纯随机的字段（IMEI、序列号、Android ID 等唯一标识）不在此处，
- */
 data class DeviceProfile(
     val brand: String,
     val manufacturer: String,
@@ -34,9 +31,23 @@ data class DeviceProfile(
     val maxFreqMhz: Int = 0,
     /** 传感器目标数量；0 表示随机生成。 */
     val sensorCount: Int = 0,
+    /** 相机 CMOS 硬件规格描述；为空时按品牌型号派生。 */
+    val cameraSpec: String = "",
 ) {
     fun buildFingerprint(buildId: String, incremental: String): String =
         "$brand/$product/$device:$androidVersion/$buildId/$incremental:user/release-keys"
+
+    fun defaultCameraSpec(): String = cameraSpec.ifBlank {
+        when {
+            model.contains("Pixel 9") -> "back:8160x6120|9.80x7.35|6.90,2.23,18.00|1.68,1.70,2.80;front:4032x3024|4.80x3.60|2.45|2.20"
+            model.contains("Pixel 8") -> "back:8160x6120|9.60x7.20|6.90,2.00|1.68,2.20;front:3840x2880|3.84x2.88|2.60|2.20"
+            model.contains("Pixel 7") -> "back:8160x6120|9.60x7.20|6.81,2.22|1.85,2.20;front:3840x2880|3.92x2.94|2.65|2.20"
+            model.contains("SM-S928") || model.contains("SM-S918") -> "back:8160x6120|9.80x7.35|6.30,2.20,7.90,19.40|1.70,2.20,2.40,3.40;front:4000x3000|4.48x3.36|3.20|2.20"
+            hardware.startsWith("mt") -> "back:8192x6144|8.80x6.60|6.78,2.15,14.20|1.75,2.20,2.60;front:6528x4896|5.22x3.92|3.10|2.40"
+            glRenderer.contains("750") || glRenderer.contains("740") -> "back:8192x6144|9.20x6.90|6.72,2.18,12.50|1.62,2.20,2.00;front:6528x4896|5.12x3.84|3.05|2.00"
+            else -> "back:8000x6000|6.40x4.80|4.75,1.95|1.88,2.20;front:4608x3456|3.68x2.76|2.85|2.40"
+        }
+    }
 }
 
 object DeviceProfiles {

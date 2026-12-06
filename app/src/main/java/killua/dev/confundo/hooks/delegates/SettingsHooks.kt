@@ -59,6 +59,17 @@ object SettingsHooks : HookDelegate {
                     }
                 } catch (_: NoSuchMethodError) {}
             }
+
+            runCatching {
+                injectMember {
+                    method { name = "getIntForUser" }.all()
+                    beforeHook {
+                        val settingName = args.getOrNull(1) as? String ?: return@beforeHook
+                        val fieldKey = keys[settingName] ?: return@beforeHook
+                        resolveIntValue(settingName, fieldKey, fields)?.let { result = it }
+                    }
+                }
+            }
         }
     }
 
@@ -84,6 +95,12 @@ object SettingsHooks : HookDelegate {
             "development_settings_enabled",
             "adb_enabled",
             "adb_wifi_enabled" -> boolToIntString(raw)
+
+            "mock_location" -> if (raw.toBooleanStrictOrNull() == true) "0" else null
+            "mock_location_app" -> if (raw.toBooleanStrictOrNull() == true) "" else null
+            "http_proxy",
+            "global_http_proxy_host",
+            "global_http_proxy_port" -> if (raw.toBooleanStrictOrNull() == true) "" else null
 
             "pps_track_limit" -> "false"
             "oaid_limit_state" -> "0"
@@ -116,6 +133,7 @@ object SettingsHooks : HookDelegate {
             "adb_enabled",
             "adb_wifi_enabled" -> boolToInt(raw)
 
+            "mock_location" -> if (raw.toBooleanStrictOrNull() == true) 0 else null
             "oaid_limit_state" -> 0
             "incall_power_button_behavior" -> powerEndsCallBehavior(raw)
             else -> raw.toIntOrNull()

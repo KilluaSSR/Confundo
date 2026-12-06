@@ -170,6 +170,7 @@ object FieldCatalog {
         FieldSpec(FieldKeys.DEV_OPTIONS_ENABLED, R.string.detail_item_dev_options_enabled, FieldCategory.SYSTEM, boolInput),
         FieldSpec(FieldKeys.ADB_ENABLED, R.string.detail_item_adb_enabled, FieldCategory.SYSTEM, boolInput),
         FieldSpec(FieldKeys.ADB_WIFI_ENABLED, R.string.detail_item_adb_wifi_enabled, FieldCategory.SYSTEM, boolInput),
+        FieldSpec(FieldKeys.HIDE_ENV_TRACES, R.string.detail_item_hide_env_traces, FieldCategory.SYSTEM, boolInput),
 
         // 硬件规格
         FieldSpec(FieldKeys.RAM, R.string.detail_item_ram, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.MEMORY)),
@@ -180,6 +181,7 @@ object FieldCatalog {
         FieldSpec(FieldKeys.MAX_REFRESH_RATE, R.string.detail_item_max_refresh_rate, FieldCategory.HARDWARE, FieldInputType.Number(decimal = true, units = Units.REFRESH)),
         FieldSpec(FieldKeys.INPUT_DEVICES, R.string.detail_item_input_devices, FieldCategory.HARDWARE, FieldInputType.Text),
         FieldSpec(FieldKeys.AUDIO_DEVICES, R.string.detail_item_audio_devices, FieldCategory.HARDWARE, FieldInputType.Text),
+        FieldSpec(FieldKeys.CAMERA_SPEC, R.string.detail_item_camera_spec, FieldCategory.HARDWARE, FieldInputType.Text),
 
         // 电池
         FieldSpec(FieldKeys.BATTERY, R.string.detail_item_battery, FieldCategory.BATTERY, FieldInputType.Number(units = Units.CAPACITY)),
@@ -201,6 +203,7 @@ object FieldCatalog {
         FieldSpec(FieldKeys.GOOGLE_AD_ID, R.string.detail_item_google_ad_id, FieldCategory.GOOGLE, FieldInputType.Text),
         FieldSpec(FieldKeys.GMS_VERSION, R.string.detail_item_gms_version, FieldCategory.GOOGLE, FieldInputType.Text),
         FieldSpec(FieldKeys.PLAY_STORE_VERSION, R.string.detail_item_play_store_version, FieldCategory.GOOGLE, FieldInputType.Text),
+        FieldSpec(FieldKeys.INSTALL_SOURCE, R.string.detail_item_install_source, FieldCategory.GOOGLE, FieldInputType.Text),
 
         // DRM
         FieldSpec(FieldKeys.DRM_ID, R.string.detail_item_drm_id, FieldCategory.DRM, FieldInputType.Text),

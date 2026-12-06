@@ -19,7 +19,10 @@ object GoogleHooks : HookDelegate {
         adIdHook(fields)
         val gms = fields.spoof(FieldKeys.GMS_VERSION)
         val play = fields.spoof(FieldKeys.PLAY_STORE_VERSION)
-        if (gms != null || play != null) packageVersionHook(gms, play)
+        val installSource = fields.spoof(FieldKeys.INSTALL_SOURCE)
+        if (gms != null || play != null || installSource != null) {
+            packageVersionAndInstallSourceHook(gms, play, installSource)
+        }
     }
 
     private fun PackageParam.adIdHook(fields: Map<String, String>) {
@@ -34,9 +37,14 @@ object GoogleHooks : HookDelegate {
         }
     }
 
-    private fun PackageParam.packageVersionHook(gmsVersion: String?, playVersion: String?) {
+    private fun PackageParam.packageVersionAndInstallSourceHook(
+        gmsVersion: String?,
+        playVersion: String?,
+        installSource: String?,
+    ) {
         val pm = "android.app.ApplicationPackageManager".toClassOrNull() ?: return
         val hasFlagsClass = FLAGS_CLASS.toClassOrNull() != null
+        val selfPkg = packageName
 
         fun applyVersion(pi: PackageInfo, version: String) {
             @Suppress("DEPRECATION")
@@ -58,22 +66,76 @@ object GoogleHooks : HookDelegate {
         }
 
         pm.hook {
-            // getPackageInfo(String, int)
-            try {
-                injectMember {
-                    method { name = "getPackageInfo"; param(String::class.java, Int::class.java) }
-                    afterHook { YukiAfter(args[0] as? String, result) }
-                }
-            } catch (_: NoSuchMethodError) {}
-
-            if (hasFlagsClass) {
+            if (gmsVersion != null || playVersion != null) {
                 try {
                     injectMember {
-                        method { name = "getPackageInfo"; param(String::class.java, FLAGS_CLASS) }
+                        method { name = "getPackageInfo"; param(String::class.java, Int::class.java) }
                         afterHook { YukiAfter(args[0] as? String, result) }
                     }
                 } catch (_: NoSuchMethodError) {}
+
+                if (hasFlagsClass) {
+                    try {
+                        injectMember {
+                            method { name = "getPackageInfo"; param(String::class.java, FLAGS_CLASS) }
+                            afterHook { YukiAfter(args[0] as? String, result) }
+                        }
+                    } catch (_: NoSuchMethodError) {}
+                }
+            }
+
+            if (installSource != null) {
+                runCatching {
+                    injectMember {
+                        method { name = "getInstallerPackageName"; paramCount = 1 }
+                        beforeHook {
+                            val target = args.firstOrNull() as? String
+                            if (target == null || target == selfPkg) {
+                                result = installSource
+                            }
+                        }
+                    }
+                }
+                runCatching {
+                    injectMember {
+                        method { name = "getInstallSourceInfo"; paramCount = 1 }
+                        afterHook {
+                            val target = args.firstOrNull() as? String
+                            if (target != null && target != selfPkg) return@afterHook
+                            buildInstallSourceInfo(installSource, result)?.let { result = it }
+                        }
+                    }
+                }
             }
         }
     }
+
+    internal fun buildInstallSourceInfo(installer: String, original: Any?): Any? = runCatching {
+        val cls = Class.forName("android.content.pm.InstallSourceInfo")
+        if (original != null && cls.isInstance(original)) {
+            for (fieldName in listOf(
+                "mInitiatingPackageName",
+                "mInstallingPackageName",
+                "mOriginatingPackageName",
+                "mUpdateOwnerPackageName",
+            )) {
+                runCatching {
+                    cls.getDeclaredField(fieldName).apply {
+                        isAccessible = true
+                        set(original, if (fieldName == "mOriginatingPackageName") null else installer)
+                    }
+                }
+            }
+            return original
+        }
+        cls.constructors.firstOrNull { it.parameterCount == 4 }?.let { ctor ->
+            ctor.isAccessible = true
+            return ctor.newInstance(installer, null, null, installer)
+        }
+        cls.constructors.firstOrNull { it.parameterCount == 3 }?.let { ctor ->
+            ctor.isAccessible = true
+            return ctor.newInstance(installer, null, installer)
+        }
+        original
+    }.getOrDefault(original)
 }

@@ -1,84 +1,59 @@
 package killua.dev.confundo.hooks.delegates
 
+import android.os.SystemClock
+import android.text.format.DateFormat
 import com.highcapable.yukihookapi.hook.param.PackageParam
 import killua.dev.confundo.hooks.HookDelegate
 import killua.dev.confundo.hooks.spoof
 import killua.dev.confundo.ui.pages.home.FieldKeys
 
-/**
- * 内核版本 (os.version) / 开机时间 (elapsedRealtime) / 24 小时制 Hook。
- */
 object SystemHooks : HookDelegate {
 
+    /**
+     * 计算欺骗后的 `elapsedRealtime` 与真实 `elapsedRealtime` 的毫秒差值，
+     * 同时保证 `spoofedElapsedRealtime > SystemClock.uptimeMillis() > 0`。
+     */
+    fun computeBootOffsetMs(fields: Map<String, String>): Long {
+        val bootTime = fields.spoof(FieldKeys.BOOT_TIME)?.toLongOrNull() ?: return 0L
+        val realElapsedAtInit = SystemClock.elapsedRealtime()
+        val realUptimeAtInit = SystemClock.uptimeMillis()
+        val requestedElapsed = (System.currentTimeMillis() - bootTime).coerceAtLeast(1_000L)
+        val safeElapsed = maxOf(requestedElapsed, realUptimeAtInit + 60_000L)
+        return safeElapsed - realElapsedAtInit
+    }
+
     override fun PackageParam.apply(fields: Map<String, String>) {
-        hookKernel(fields)
-        hookBootTime(fields)
-        hook24Hour(fields)
-    }
-
-    private fun PackageParam.hookKernel(fields: Map<String, String>) {
-        val kernel = fields.spoof(FieldKeys.KERNEL) ?: return
-        "java.lang.System".toClassOrNull()?.hook {
-            try {
-                injectMember {
-                    method { name = "getProperty"; paramCount = 1 }
-                    beforeHook {
-                        if (args().first().string() == "os.version") result = kernel
+        val bootOffsetMs = computeBootOffsetMs(fields)
+        if (bootOffsetMs != 0L) {
+            SystemClock::class.java.hook {
+                runCatching {
+                    injectMember {
+                        method { name = "elapsedRealtime"; emptyParam() }
+                        afterHook {
+                            result = ((result as? Long) ?: 0L) + bootOffsetMs
+                        }
                     }
                 }
-            } catch (_: NoSuchMethodError) {}
+                runCatching {
+                    injectMember {
+                        method { name = "elapsedRealtimeNanos"; emptyParam() }
+                        afterHook {
+                            result = ((result as? Long) ?: 0L) + bootOffsetMs * 1_000_000L
+                        }
+                    }
+                }
+            }
         }
-    }
 
-    private fun PackageParam.hookBootTime(fields: Map<String, String>) {
-        val bootTime = fields.spoof(FieldKeys.BOOT_TIME)?.toLongOrNull() ?: return
-        val realBaseMs = android.os.SystemClock.elapsedRealtime()
-        val fakeBaseMs = (System.currentTimeMillis() - bootTime).coerceAtLeast(0L)
-        val offsetMs = fakeBaseMs - realBaseMs
-        val offsetNs = offsetMs * 1_000_000L
-
-        "android.os.SystemClock".toClassOrNull()?.hook {
-            try {
-                injectMember {
-                    method { name = "elapsedRealtime" }
-                    afterHook {
-                        val real = (result as? Long) ?: return@afterHook
-                        result = (real + offsetMs).coerceAtLeast(0L)
+        fields[FieldKeys.IS_24H]?.toBooleanStrictOrNull()?.let { is24 ->
+            DateFormat::class.java.hook {
+                runCatching {
+                    injectMember {
+                        method { name = "is24HourFormat" }.all()
+                        beforeHook { result = is24 }
                     }
                 }
-            } catch (_: NoSuchMethodError) {}
-
-            try {
-                injectMember {
-                    method { name = "elapsedRealtimeNanos" }
-                    afterHook {
-                        val real = (result as? Long) ?: return@afterHook
-                        result = (real + offsetNs).coerceAtLeast(0L)
-                    }
-                }
-            } catch (_: NoSuchMethodError) {}
-
-            try {
-                injectMember {
-                    method { name = "uptimeMillis" }
-                    afterHook {
-                        val real = (result as? Long) ?: return@afterHook
-                        result = (real + offsetMs).coerceAtLeast(0L)
-                    }
-                }
-            } catch (_: NoSuchMethodError) {}
-        }
-    }
-
-    private fun PackageParam.hook24Hour(fields: Map<String, String>) {
-        val is24h = fields.spoof(FieldKeys.IS_24H)?.toBooleanStrictOrNull() ?: return
-        "android.text.format.DateFormat".toClassOrNull()?.hook {
-            try {
-                injectMember {
-                    method { name = "is24HourFormat" }
-                    afterHook { result = is24h }
-                }
-            } catch (_: NoSuchMethodError) {}
+            }
         }
     }
 }

@@ -54,9 +54,15 @@ class BackupRepository @Inject constructor(
         private const val KEY_BLOCK_GRAVITY_SENSOR_SYSTEM = "blockGravitySensorSystem"
         private const val KEY_BLOCK_MAGNETIC_SENSOR_USER = "blockMagneticSensorUser"
         private const val KEY_BLOCK_MAGNETIC_SENSOR_SYSTEM = "blockMagneticSensorSystem"
+        private const val KEY_BLOCK_LIGHT_SENSOR_USER = "blockLightSensorUser"
+        private const val KEY_BLOCK_LIGHT_SENSOR_SYSTEM = "blockLightSensorSystem"
+        private const val KEY_BLOCK_AUDIO_STATE_USER = "blockAudioStateUser"
+        private const val KEY_BLOCK_AUDIO_STATE_SYSTEM = "blockAudioStateSystem"
         private const val KEY_ALBUM_METADATA_EXCEPTIONS = "albumMetadataExceptions"
         private const val KEY_GRAVITY_SENSOR_EXCEPTIONS = "gravitySensorExceptions"
         private const val KEY_MAGNETIC_SENSOR_EXCEPTIONS = "magneticSensorExceptions"
+        private const val KEY_LIGHT_SENSOR_EXCEPTIONS = "lightSensorExceptions"
+        private const val KEY_AUDIO_STATE_EXCEPTIONS = "audioStateExceptions"
     }
 
     /** 恢复结果，用于向用户反馈。 */
@@ -100,6 +106,10 @@ class BackupRepository @Inject constructor(
             put(KEY_BLOCK_GRAVITY_SENSOR_SYSTEM, settingsStore.get(ConfundoSettings.blockGravitySensorSystem))
             put(KEY_BLOCK_MAGNETIC_SENSOR_USER, settingsStore.get(ConfundoSettings.blockMagneticSensorUser))
             put(KEY_BLOCK_MAGNETIC_SENSOR_SYSTEM, settingsStore.get(ConfundoSettings.blockMagneticSensorSystem))
+            put(KEY_BLOCK_LIGHT_SENSOR_USER, settingsStore.get(ConfundoSettings.blockLightSensorUser))
+            put(KEY_BLOCK_LIGHT_SENSOR_SYSTEM, settingsStore.get(ConfundoSettings.blockLightSensorSystem))
+            put(KEY_BLOCK_AUDIO_STATE_USER, settingsStore.get(ConfundoSettings.blockAudioStateUser))
+            put(KEY_BLOCK_AUDIO_STATE_SYSTEM, settingsStore.get(ConfundoSettings.blockAudioStateSystem))
             put(
                 KEY_ALBUM_METADATA_EXCEPTIONS,
                 disabledToJson(configRepository.getPrivacyExceptions(PrivacyFeature.ALBUM_METADATA)),
@@ -111,6 +121,14 @@ class BackupRepository @Inject constructor(
             put(
                 KEY_MAGNETIC_SENSOR_EXCEPTIONS,
                 disabledToJson(configRepository.getPrivacyExceptions(PrivacyFeature.MAGNETIC_SENSOR)),
+            )
+            put(
+                KEY_LIGHT_SENSOR_EXCEPTIONS,
+                disabledToJson(configRepository.getPrivacyExceptions(PrivacyFeature.LIGHT_SENSOR)),
+            )
+            put(
+                KEY_AUDIO_STATE_EXCEPTIONS,
+                disabledToJson(configRepository.getPrivacyExceptions(PrivacyFeature.AUDIO_STATE)),
             )
         }
         root.put(KEY_SETTINGS, settingsObj)
@@ -214,6 +232,10 @@ class BackupRepository @Inject constructor(
             settingsStore.set(ConfundoSettings.blockGravitySensorSystem, obj.optBoolean(KEY_BLOCK_GRAVITY_SENSOR_SYSTEM, false))
             settingsStore.set(ConfundoSettings.blockMagneticSensorUser, obj.optBoolean(KEY_BLOCK_MAGNETIC_SENSOR_USER, false))
             settingsStore.set(ConfundoSettings.blockMagneticSensorSystem, obj.optBoolean(KEY_BLOCK_MAGNETIC_SENSOR_SYSTEM, false))
+            settingsStore.set(ConfundoSettings.blockLightSensorUser, obj.optBoolean(KEY_BLOCK_LIGHT_SENSOR_USER, false))
+            settingsStore.set(ConfundoSettings.blockLightSensorSystem, obj.optBoolean(KEY_BLOCK_LIGHT_SENSOR_SYSTEM, false))
+            settingsStore.set(ConfundoSettings.blockAudioStateUser, obj.optBoolean(KEY_BLOCK_AUDIO_STATE_USER, false))
+            settingsStore.set(ConfundoSettings.blockAudioStateSystem, obj.optBoolean(KEY_BLOCK_AUDIO_STATE_SYSTEM, false))
             obj.optJSONArray(KEY_ALBUM_METADATA_EXCEPTIONS)?.let { arr ->
                 val pkgs = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
                     .filter { it in installed }.toSet()
@@ -228,6 +250,16 @@ class BackupRepository @Inject constructor(
                 val pkgs = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
                     .filter { it in installed }.toSet()
                 configRepository.setPrivacyExceptions(PrivacyFeature.MAGNETIC_SENSOR, pkgs)
+            }
+            obj.optJSONArray(KEY_LIGHT_SENSOR_EXCEPTIONS)?.let { arr ->
+                val pkgs = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
+                    .filter { it in installed }.toSet()
+                configRepository.setPrivacyExceptions(PrivacyFeature.LIGHT_SENSOR, pkgs)
+            }
+            obj.optJSONArray(KEY_AUDIO_STATE_EXCEPTIONS)?.let { arr ->
+                val pkgs = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }
+                    .filter { it in installed }.toSet()
+                configRepository.setPrivacyExceptions(PrivacyFeature.AUDIO_STATE, pkgs)
             }
         }
         var restoredApps = 0

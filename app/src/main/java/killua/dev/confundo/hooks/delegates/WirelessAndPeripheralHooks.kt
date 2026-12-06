@@ -3,11 +3,17 @@ package killua.dev.confundo.hooks.delegates
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
 import android.os.Bundle
+import android.os.Debug
 import android.os.SystemClock
 import android.telephony.CellIdentityLte
 import android.telephony.CellInfo
@@ -57,6 +63,115 @@ object WirelessAndPeripheralHooks : HookDelegate {
         }
         fields.spoof(FieldKeys.AUDIO_DEVICES)?.let { audioModel ->
             hookAudioDevicesInApp(audioModel)
+        }
+        val adbDisabled = fields[FieldKeys.ADB_ENABLED]?.toBooleanStrictOrNull() == false
+        val devDisabled = fields[FieldKeys.DEV_OPTIONS_ENABLED]?.toBooleanStrictOrNull() == false
+        if (adbDisabled || devDisabled) {
+            hookUsbStateAndDebuggerInApp()
+        }
+        if (fields.spoof(FieldKeys.INPUT_DEVICES) != null ||
+            fields.spoof(FieldKeys.AUDIO_DEVICES) != null ||
+            adbDisabled
+        ) {
+            hookUsbDevicesInApp()
+        }
+    }
+
+    /**
+     * 通话与麦克风活动状态隐私保护（应用进程侧回退）。
+     */
+    fun PackageParam.applyAudioStateInApp(pkg: String) {
+        val param = this
+        AudioManager::class.java.hook {
+            runCatching {
+                injectMember {
+                    method { name = "getMode"; emptyParam() }
+                    afterHook {
+                        if (!with(param) { with(SystemCaller) { isAudioStateBlockedForPkg(pkg) } }) {
+                            return@afterHook
+                        }
+                        val mode = result as? Int ?: return@afterHook
+                        if (mode != AudioManager.MODE_NORMAL) {
+                            result = AudioManager.MODE_NORMAL
+                        }
+                    }
+                }
+            }
+            runCatching {
+                injectMember {
+                    method { name = "getActiveRecordingConfigurations"; emptyParam() }
+                    beforeHook {
+                        if (with(param) { with(SystemCaller) { isAudioStateBlockedForPkg(pkg) } }) {
+                            result = emptyList<Any>()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun PackageParam.hookUsbStateAndDebuggerInApp() {
+        val usbStateAction = "android.hardware.usb.action.USB_STATE"
+        val usbBoolExtras = listOf(
+            "connected",
+            "host_connected",
+            "configured",
+            "adb",
+            "rndis",
+            "mtp",
+            "ptp",
+            "audio_source",
+            "midi",
+            "ncm",
+        )
+        listOfNotNull(
+            ContextWrapper::class.java,
+            "android.app.ContextImpl".toClassOrNull(),
+        ).forEach { ctxCls ->
+            ctxCls.hook {
+                runCatching {
+                    injectMember {
+                        method { name = "registerReceiver" }.all()
+                        afterHook {
+                            val filter = args.firstOrNull { it is IntentFilter } as? IntentFilter
+                                ?: return@afterHook
+                            if (!filter.hasAction(usbStateAction)) return@afterHook
+                            val sticky = result as? Intent ?: return@afterHook
+                            val sanitized = Intent(sticky)
+                            usbBoolExtras.forEach { key -> sanitized.putExtra(key, false) }
+                            result = sanitized
+                        }
+                    }
+                }
+            }
+        }
+
+        Debug::class.java.hook {
+            runCatching {
+                injectMember {
+                    method { name = "isDebuggerConnected"; emptyParam() }
+                    beforeHook { result = false }
+                }
+            }
+            runCatching {
+                injectMember {
+                    method { name = "waitingForDebugger"; emptyParam() }
+                    beforeHook { result = false }
+                }
+            }
+        }
+    }
+
+    private fun PackageParam.hookUsbDevicesInApp() {
+        UsbManager::class.java.hook {
+            runCatching {
+                injectMember {
+                    method { name = "getDeviceList"; emptyParam() }
+                    beforeHook {
+                        result = HashMap<String, UsbDevice>()
+                    }
+                }
+            }
         }
     }
 

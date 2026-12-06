@@ -24,6 +24,12 @@ object FieldKeys {
     const val BLOCK_MAGNETIC_SENSOR_USER = "_block_magnetic_sensor_user"
     const val BLOCK_MAGNETIC_SENSOR_SYSTEM = "_block_magnetic_sensor_system"
     const val MAGNETIC_SENSOR_EXCEPTIONS = "_magnetic_sensor_exceptions"
+    const val BLOCK_LIGHT_SENSOR_USER = "_block_light_sensor_user"
+    const val BLOCK_LIGHT_SENSOR_SYSTEM = "_block_light_sensor_system"
+    const val LIGHT_SENSOR_EXCEPTIONS = "_light_sensor_exceptions"
+    const val BLOCK_AUDIO_STATE_USER = "_block_audio_state_user"
+    const val BLOCK_AUDIO_STATE_SYSTEM = "_block_audio_state_system"
+    const val AUDIO_STATE_EXCEPTIONS = "_audio_state_exceptions"
 
     const val DEVICE_ID = "device_id"
     const val ANDROID_ID = "android_id"
@@ -79,6 +85,7 @@ object FieldKeys {
     const val DEV_OPTIONS_ENABLED = "dev_options_enabled"
     const val ADB_ENABLED = "adb_enabled"
     const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
+    const val HIDE_ENV_TRACES = "hide_env_traces"
 
     // 硬件规格
     const val RAM = "ram"
@@ -90,6 +97,7 @@ object FieldKeys {
     const val MAX_REFRESH_RATE = "max_refresh_rate"
     const val INPUT_DEVICES = "input_devices"
     const val AUDIO_DEVICES = "audio_devices"
+    const val CAMERA_SPEC = "camera_spec"
 
     // 电池
     const val BATTERY = "battery"
@@ -111,6 +119,7 @@ object FieldKeys {
     const val GOOGLE_AD_ID = "google_ad_id"
     const val GMS_VERSION = "gms_version"
     const val PLAY_STORE_VERSION = "play_store_version"
+    const val INSTALL_SOURCE = "install_source"
 
     // 渲染与传感器
     const val OPENGL_VERSION = "opengl_version"

@@ -1,23 +1,31 @@
 #include <jni.h>
 #include <android/log.h>
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/system_properties.h>
 #include <sys/utsname.h>
+#include <time.h>
 #include <unistd.h>
 #include <vulkan/vulkan_core.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "shadowhook.h"
@@ -32,21 +40,137 @@ std::unordered_map<std::string, std::string> g_props;
 std::string g_cache_dir;           // 目标 App 可写缓存目录，用于生成改写后的文件并重定向
 std::string g_kernel;              // 内核 release，用于 uname / /proc/version
 std::string g_kernel_version;      // 内核编译版本，用于 uname.version / /proc/version
+std::string g_cpu_model;           // /proc/cpuinfo Hardware / model name 伪装行
 std::string g_vulkan_device_name;  // 与 GL_RENDERER 对齐的 Vulkan deviceName
+std::string g_gl_vendor;
+std::string g_gl_renderer;
+std::string g_gl_version;
 long g_cpu_cores = 0;
 long long g_cpu_max_freq_khz = 0;
 long long g_mem_total_bytes = 0;
 long long g_storage_total_bytes = 0;
 long long g_storage_free_bytes = 0;
+long long g_boot_offset_ms = 0;
 bool g_hide_vpn = false;
+bool g_hide_env_traces = false;
 std::atomic<bool> g_installed{false};
+
+std::mutex g_cpu_dir_mu;
+std::unordered_set<DIR*> g_cpu_dirs;
 
 thread_local bool tls_bypass = false;
 
 const char* kMapsHideMarkers[] = {
         "libconfundo", "libshadowhook", "confundo_lib", "confundo_native",
         "shadowhook", "riru", "zygisk", "lsplant", "lsposed", "xposed", "edxp",
+        "edxposed", "shamiko", "frida", "gadget", "gum-js-loop", "substrate",
+        "cydia", "kernelsu", "apatch", "v4l2loopback", "virtualcamera",
 };
+
+const char* kSensitiveExactPaths[] = {
+        "/sbin/su",
+        "/system/bin/su",
+        "/system/xbin/su",
+        "/system/sbin/su",
+        "/vendor/bin/su",
+        "/product/bin/su",
+        "/odm/bin/su",
+        "/system_ext/bin/su",
+        "/data/local/xbin/su",
+        "/data/local/bin/su",
+        "/data/local/su",
+        "/su/bin/su",
+        "/sbin/magisk",
+        "/system/bin/magisk",
+        "/data/adb/magisk",
+        "/data/adb/ksu",
+        "/data/adb/ksud",
+        "/data/adb/apd",
+        "/data/adb/ap",
+        "/data/adb/lspd",
+        "/data/adb/riru",
+        "/data/adb/modules",
+        "/system/app/Superuser.apk",
+        "/system/app/SuperSU.apk",
+        "/system/framework/XposedBridge.jar",
+        "/system/framework/org.lineageos.platform.jar",
+        "/system/framework/org.cyanogenmod.platform.jar",
+        "/system/framework/org.mokee.platform.jar",
+        "/dev/qemu_pipe",
+        "/dev/qemu_trace",
+        "/dev/socket/qemud",
+        "/dev/socket/baseband_genyd",
+        "/dev/bstmods",
+        "/dev/vboxguest",
+        "/dev/vboxuser",
+        "/.dockerenv",
+        "/acct/docker",
+        "/dev/cpuset/docker",
+};
+
+const char* kSensitiveFragments[] = {
+        "/magisk", "/kernelsu", "/apatch", "/lsposed", "/edxposed",
+        "/xposedbridge", "/zygisk", "/shamiko", "/frida",
+        "redfinger", "haimawan", "longene", "anbox", "nox_property", "qemu_pipe",
+};
+
+bool ContainsIgnoreCase(const std::string& haystack, const char* needle) {
+    if (needle == nullptr || *needle == '\0') return false;
+    size_t nlen = strlen(needle);
+    if (haystack.size() < nlen) return false;
+    for (size_t i = 0; i + nlen <= haystack.size(); ++i) {
+        bool match = true;
+        for (size_t j = 0; j < nlen; ++j) {
+            unsigned char c1 = static_cast<unsigned char>(haystack[i + j]);
+            unsigned char c2 = static_cast<unsigned char>(needle[j]);
+            if (std::tolower(c1) != std::tolower(c2)) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+bool EndsWith(const char* s, const char* suffix) {
+    if (s == nullptr || suffix == nullptr) return false;
+    size_t ls = strlen(s), lf = strlen(suffix);
+    return ls >= lf && strcmp(s + (ls - lf), suffix) == 0;
+}
+
+bool IsSensitiveEnvPath(const char* raw_path) {
+    if (raw_path == nullptr || *raw_path == '\0') return false;
+    std::string p(raw_path);
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    for (const char* exact : kSensitiveExactPaths) {
+        if (p == exact) return true;
+    }
+    if (p.size() > 3 && p.compare(p.size() - 3, 3, "/su") == 0) {
+        std::string dir = p.substr(0, p.size() - 3);
+        if (EndsWith(dir.c_str(), "/bin") || EndsWith(dir.c_str(), "/xbin") ||
+            EndsWith(dir.c_str(), "/sbin")) {
+            return true;
+        }
+    }
+    for (const char* frag : kSensitiveFragments) {
+        if (ContainsIgnoreCase(p, frag)) return true;
+    }
+    return false;
+}
+
+bool IsReadOnlySystemPath(const char* raw_path) {
+    if (raw_path == nullptr) return false;
+    const char* prefixes[] = {"/system", "/system_ext", "/vendor", "/product", "/odm"};
+    for (const char* pre : prefixes) {
+        size_t len = strlen(pre);
+        if (strncmp(raw_path, pre, len) == 0 &&
+            (raw_path[len] == '\0' || raw_path[len] == '/')) {
+            return true;
+        }
+    }
+    return false;
+}
 
 const std::string* LookupProp(const char* name) {
     if (name == nullptr) return nullptr;
@@ -60,7 +184,8 @@ bool IsVpnInterface(const char* name) {
            strncmp(name, "tap", 3) == 0 ||
            strncmp(name, "ppp", 3) == 0 ||
            strncmp(name, "wg", 2) == 0 ||
-           strncmp(name, "ipsec", 5) == 0;
+           strncmp(name, "ipsec", 5) == 0 ||
+           strncmp(name, "utun", 4) == 0;
 }
 
 void CopyStr(char* dst, const std::string& src, size_t cap) {
@@ -79,7 +204,6 @@ std::string ReadRealFile(const char* path) {
     return ss.str();
 }
 
-// 把给定内容写入一次性临时文件并打开，随后立刻 unlink（fd 仍有效），返回只读 fd；失败返回 -1。
 int MaterializeFd(const std::string& content) {
     if (g_cache_dir.empty()) return -1;
     std::string tmpl = g_cache_dir + "/redir.XXXXXX";
@@ -103,18 +227,55 @@ int MaterializeFd(const std::string& content) {
     return fd;
 }
 
+long long ParseMemKbLine(const std::string& line) {
+    size_t colon = line.find(':');
+    if (colon == std::string::npos) return -1;
+    const char* p = line.c_str() + colon + 1;
+    while (*p == ' ' || *p == '\t') ++p;
+    char* end = nullptr;
+    long long v = std::strtoll(p, &end, 10);
+    return end != p ? v : -1;
+}
+
 std::string BuildSpoofedMeminfo() {
     std::string content = ReadRealFile("/proc/meminfo");
     if (content.empty() || g_mem_total_bytes <= 0) return {};
+    const long long target_total_kb = g_mem_total_bytes / 1024;
+
+    long long real_total_kb = 0;
+    long long real_avail_kb = 0;
+    long long real_free_kb = 0;
+    {
+        std::stringstream scan(content);
+        std::string l;
+        while (std::getline(scan, l)) {
+            if (l.rfind("MemTotal:", 0) == 0) real_total_kb = ParseMemKbLine(l);
+            else if (l.rfind("MemAvailable:", 0) == 0) real_avail_kb = ParseMemKbLine(l);
+            else if (l.rfind("MemFree:", 0) == 0) real_free_kb = ParseMemKbLine(l);
+        }
+    }
+
+    double avail_ratio = (real_total_kb > 0 && real_avail_kb > 0)
+            ? std::clamp(static_cast<double>(real_avail_kb) / static_cast<double>(real_total_kb), 0.22, 0.68)
+            : 0.45;
+    double free_ratio = (real_total_kb > 0 && real_free_kb > 0)
+            ? std::clamp(static_cast<double>(real_free_kb) / static_cast<double>(real_total_kb), 0.05, avail_ratio * 0.65)
+            : 0.14;
+    const long long target_avail_kb = std::max(65536LL, static_cast<long long>(target_total_kb * avail_ratio));
+    const long long target_free_kb = std::max(32768LL, std::min(target_avail_kb - 16384LL, static_cast<long long>(target_total_kb * free_ratio)));
+
     std::stringstream in(content);
     std::stringstream out;
     std::string line;
-    const std::string totalLine = "MemTotal:";
     bool replaced = false;
     while (std::getline(in, line)) {
-        if (line.rfind(totalLine, 0) == 0) {
-            out << "MemTotal:       " << (g_mem_total_bytes / 1024) << " kB\n";
+        if (line.rfind("MemTotal:", 0) == 0) {
+            out << "MemTotal:       " << target_total_kb << " kB\n";
             replaced = true;
+        } else if (line.rfind("MemAvailable:", 0) == 0) {
+            out << "MemAvailable:   " << target_avail_kb << " kB\n";
+        } else if (line.rfind("MemFree:", 0) == 0) {
+            out << "MemFree:        " << target_free_kb << " kB\n";
         } else {
             out << line << '\n';
         }
@@ -122,9 +283,40 @@ std::string BuildSpoofedMeminfo() {
     return replaced ? out.str() : std::string();
 }
 
+std::string RewriteCpuModelLines(const std::string& text) {
+    if (g_cpu_model.empty()) return text;
+    std::stringstream in(text);
+    std::stringstream out;
+    std::string line;
+    bool saw_hardware = false;
+    while (std::getline(in, line)) {
+        std::string trimmed = line;
+        size_t b = trimmed.find_first_not_of(" \t");
+        if (b != std::string::npos) trimmed.erase(0, b);
+        if (trimmed.rfind("Hardware", 0) == 0 && trimmed.find(':') != std::string::npos) {
+            out << "Hardware\t: " << g_cpu_model << '\n';
+            saw_hardware = true;
+        } else if (trimmed.rfind("model name", 0) == 0 && trimmed.find(':') != std::string::npos) {
+            out << "model name\t: " << g_cpu_model << '\n';
+        } else {
+            out << line << '\n';
+        }
+    }
+    std::string res = out.str();
+    if (!saw_hardware) {
+        res += "Hardware\t: " + g_cpu_model + "\n";
+    }
+    return res;
+}
+
 std::string BuildSpoofedCpuinfo() {
+    if (g_cpu_cores <= 0 && g_cpu_model.empty()) return {};
     std::string content = ReadRealFile("/proc/cpuinfo");
-    if (content.empty() || g_cpu_cores <= 0) return {};
+    if (content.empty()) return {};
+    if (g_cpu_cores <= 0) {
+        return RewriteCpuModelLines(content);
+    }
+
     std::stringstream in(content);
     std::string preamble;
     std::vector<std::string> blocks;
@@ -149,7 +341,7 @@ std::string BuildSpoofedCpuinfo() {
         }
     }
     if (started) blocks.push_back(current);
-    if (blocks.empty()) return {};
+    if (blocks.empty()) return RewriteCpuModelLines(content);
     const size_t target = static_cast<size_t>(g_cpu_cores);
     std::stringstream out;
     out << preamble;
@@ -166,7 +358,19 @@ std::string BuildSpoofedCpuinfo() {
         }
         out << block;
     }
-    return out.str();
+    return RewriteCpuModelLines(out.str());
+}
+
+std::string BuildSpoofedCpuRange() {
+    if (g_cpu_cores <= 0) return {};
+    if (g_cpu_cores == 1) return "0\n";
+    return "0-" + std::to_string(g_cpu_cores - 1) + "\n";
+}
+
+bool IsCpuRangePath(const char* path) {
+    return strcmp(path, "/sys/devices/system/cpu/possible") == 0 ||
+           strcmp(path, "/sys/devices/system/cpu/present") == 0 ||
+           strcmp(path, "/sys/devices/system/cpu/online") == 0;
 }
 
 std::string BuildSpoofedMaxFreq() {
@@ -183,12 +387,12 @@ bool IsDataPath(const char* path) {
            strncmp(path, "/sdcard/", 8) == 0;
 }
 
-// ---- __system_property_get ----------------------------------------------
+// ---- __system_property_get / read / read_callback -----------------------
 using PropGetFn = int (*)(const char*, char*);
 PropGetFn orig_property_get = nullptr;
 
 int MyPropertyGet(const char* name, char* value) {
-    SHADOWHOOK_STACK_SCOPE();  // SHARED 模式必需：清理 hub 栈状态，否则 proxy 仅生效一次后被判为递归而跳过。
+    SHADOWHOOK_STACK_SCOPE();
     if (const std::string* spoof = LookupProp(name)) {
         size_t n = spoof->size();
         if (n > PROP_VALUE_MAX - 1) n = PROP_VALUE_MAX - 1;
@@ -203,14 +407,11 @@ int MyPropertyGet(const char* name, char* value) {
     return 0;
 }
 
-// ---- __system_property_read --------
 using PropReadFn = int (*)(const prop_info*, char*, char*);
 PropReadFn orig_prop_read = nullptr;
 
 int MyPropRead(const prop_info* pi, char* name, char* value) {
     SHADOWHOOK_STACK_SCOPE();
-    // 常见用法是 find() + read(pi, nullptr, value)：调用方已知属性名，故传 name=nullptr。
-    // 此时若不补一个自己的 name 缓冲区去回收属性名，就无法匹配 g_props，会漏出真实值。
     char name_buf[PROP_NAME_MAX];
     char* name_ptr = name != nullptr ? name : name_buf;
     if (name == nullptr) name_buf[0] = '\0';
@@ -224,7 +425,6 @@ int MyPropRead(const prop_info* pi, char* name, char* value) {
     return r;
 }
 
-// ---- __system_property_read_callback -------------------------------------
 using PropReadCbFn = void (*)(const prop_info*,
                               void (*)(void*, const char*, const char*, uint32_t),
                               void*);
@@ -251,7 +451,7 @@ void MyPropReadCallback(const prop_info* pi,
     orig_prop_read_cb(pi, ReadCbTrampoline, &ctx);
 }
 
-// ---- uname（native 直读内核版本 / 主机名） --------------------------------
+// ---- uname --------------------------------------------------------------
 using UnameFn = int (*)(struct utsname*);
 UnameFn orig_uname = nullptr;
 
@@ -266,22 +466,32 @@ int MyUname(struct utsname* buf) {
     return r;
 }
 
-// ---- openat（重定向 build.prop / /proc/version，过滤 /proc/self/maps） -----
+// ---- open / openat（build.prop / proc / sysfs / mounts / status / maps） --
 using OpenatFn = int (*)(int, const char*, int, mode_t);
 OpenatFn orig_openat = nullptr;
 OpenatFn orig_openat64 = nullptr;
 
-bool EndsWith(const char* s, const char* suffix) {
-    size_t ls = strlen(s), lf = strlen(suffix);
-    return ls >= lf && strcmp(s + (ls - lf), suffix) == 0;
+bool IsSelfMaps(const char* path) {
+    if (strcmp(path, "/proc/self/maps") == 0 || strcmp(path, "/proc/self/smaps") == 0) return true;
+    char self_maps[64];
+    snprintf(self_maps, sizeof(self_maps), "/proc/%d/maps", getpid());
+    if (strcmp(path, self_maps) == 0) return true;
+    char self_smaps[64];
+    snprintf(self_smaps, sizeof(self_smaps), "/proc/%d/smaps", getpid());
+    return strcmp(path, self_smaps) == 0;
 }
 
-bool IsSelfMaps(const char* path) {
-    if (strcmp(path, "/proc/self/maps") == 0) return true;
-    // /proc/<pid>/maps，其中 pid == 本进程
-    char self[64];
-    snprintf(self, sizeof(self), "/proc/%d/maps", getpid());
-    return strcmp(path, self) == 0;
+bool IsSelfStatus(const char* path) {
+    if (strcmp(path, "/proc/self/status") == 0) return true;
+    char self_st[64];
+    snprintf(self_st, sizeof(self_st), "/proc/%d/status", getpid());
+    return strcmp(path, self_st) == 0;
+}
+
+bool IsMountsPath(const char* path) {
+    return strcmp(path, "/proc/mounts") == 0 ||
+           strcmp(path, "/proc/self/mounts") == 0 ||
+           strcmp(path, "/proc/self/mountinfo") == 0;
 }
 
 std::string BuildSpoofedProp(const char* path) {
@@ -340,7 +550,7 @@ std::string BuildFilteredMaps(const char* path) {
     while (std::getline(in, line)) {
         bool hide = false;
         for (const char* marker : kMapsHideMarkers) {
-            if (line.find(marker) != std::string::npos) {
+            if (ContainsIgnoreCase(line, marker)) {
                 hide = true;
                 break;
             }
@@ -350,8 +560,52 @@ std::string BuildFilteredMaps(const char* path) {
     return out.str();
 }
 
-// /proc/net/{route,dev,ipv6_route,if_inet6} carry the interface name as one
-// whitespace-separated column (dev appends ':'), so match whole tokens only.
+std::string BuildFilteredMounts(const char* path) {
+    std::string content = ReadRealFile(path);
+    if (content.empty()) return {};
+    const char* hide_tokens[] = {
+            "magisk", "kernelsu", "ksu", "apatch", "lspd", "lsposed", "riru", "zygisk", "shamiko", "docker",
+    };
+    std::stringstream in(content);
+    std::stringstream out;
+    std::string line;
+    while (std::getline(in, line)) {
+        bool drop = false;
+        for (const char* tok : hide_tokens) {
+            if (ContainsIgnoreCase(line, tok)) {
+                drop = true;
+                break;
+            }
+        }
+        if (drop) continue;
+        if (line.find(" /system ") != std::string::npos ||
+            line.find(" /vendor ") != std::string::npos ||
+            line.find(" /product ") != std::string::npos ||
+            line.find(" /system_ext ") != std::string::npos) {
+            size_t rw = line.find(" rw,");
+            if (rw != std::string::npos) line.replace(rw, 4, " ro,");
+        }
+        out << line << '\n';
+    }
+    return out.str();
+}
+
+std::string BuildFilteredStatus(const char* path) {
+    std::string content = ReadRealFile(path);
+    if (content.empty()) return {};
+    std::stringstream in(content);
+    std::stringstream out;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind("TracerPid:", 0) == 0) {
+            out << "TracerPid:\t0\n";
+        } else {
+            out << line << '\n';
+        }
+    }
+    return out.str();
+}
+
 bool LineNamesVpnInterface(const std::string& line) {
     std::stringstream tokens(line);
     std::string token;
@@ -386,8 +640,13 @@ bool IsVpnProcPath(const char* path) {
            strcmp(tail, "dev") == 0 || strcmp(tail, "if_inet6") == 0;
 }
 
+// 返回值：>= 0 表示返回重定向 fd；-1 表示放行原始调用；-2 表示拦截敏感路径并设置 ENOENT。
 int HandleSpoofedPath(const char* pathname, int flags) {
     if (tls_bypass || pathname == nullptr) return -1;
+    if (g_hide_env_traces && IsSensitiveEnvPath(pathname)) {
+        errno = ENOENT;
+        return -2;
+    }
     if ((flags & O_ACCMODE) != O_RDONLY || (flags & O_PATH) != 0) return -1;
 
     std::string content;
@@ -401,12 +660,18 @@ int HandleSpoofedPath(const char* pathname, int flags) {
         content = BuildSpoofedMeminfo();
     } else if (strcmp(pathname, "/proc/cpuinfo") == 0) {
         content = BuildSpoofedCpuinfo();
+    } else if (IsCpuRangePath(pathname)) {
+        content = BuildSpoofedCpuRange();
     } else if ((EndsWith(pathname, "/cpuinfo_max_freq") ||
                 EndsWith(pathname, "/scaling_max_freq")) &&
                strstr(pathname, "/cpufreq/") != nullptr) {
         content = BuildSpoofedMaxFreq();
     } else if (IsSelfMaps(pathname)) {
         content = BuildFilteredMaps(pathname);
+    } else if (g_hide_env_traces && IsMountsPath(pathname)) {
+        content = BuildFilteredMounts(pathname);
+    } else if (g_hide_env_traces && IsSelfStatus(pathname)) {
+        content = BuildFilteredStatus(pathname);
     } else if (g_hide_vpn && IsVpnProcPath(pathname)) {
         content = BuildFilteredVpnProc(pathname);
     }
@@ -427,6 +692,7 @@ int MyOpen(const char* pathname, int flags, ...) {
         va_end(ap);
     }
     int fd = HandleSpoofedPath(pathname, flags);
+    if (fd == -2) return -1;
     if (fd >= 0) return fd;
     return orig_open != nullptr ? orig_open(pathname, flags, mode) : -1;
 }
@@ -441,6 +707,7 @@ int MyOpen64(const char* pathname, int flags, ...) {
         va_end(ap);
     }
     int fd = HandleSpoofedPath(pathname, flags);
+    if (fd == -2) return -1;
     if (fd >= 0) return fd;
     return orig_open64 != nullptr ? orig_open64(pathname, flags, mode) : -1;
 }
@@ -448,6 +715,7 @@ int MyOpen64(const char* pathname, int flags, ...) {
 int MyOpenat(int dirfd, const char* pathname, int flags, mode_t mode) {
     SHADOWHOOK_STACK_SCOPE();
     int fd = HandleSpoofedPath(pathname, flags);
+    if (fd == -2) return -1;
     if (fd >= 0) return fd;
     return orig_openat != nullptr ? orig_openat(dirfd, pathname, flags, mode) : -1;
 }
@@ -455,11 +723,168 @@ int MyOpenat(int dirfd, const char* pathname, int flags, mode_t mode) {
 int MyOpenat64(int dirfd, const char* pathname, int flags, mode_t mode) {
     SHADOWHOOK_STACK_SCOPE();
     int fd = HandleSpoofedPath(pathname, flags);
+    if (fd == -2) return -1;
     if (fd >= 0) return fd;
     return orig_openat64 != nullptr ? orig_openat64(dirfd, pathname, flags, mode) : -1;
 }
 
-// ---- sysconf / statvfs / statfs -----------------------------------------
+// ---- stat / lstat / fstatat / access / faccessat -------------------------
+using StatFn = int (*)(const char*, struct stat*);
+StatFn orig_stat = nullptr;
+StatFn orig_lstat = nullptr;
+
+int MyStat(const char* path, struct stat* sb) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    return orig_stat != nullptr ? orig_stat(path, sb) : -1;
+}
+
+int MyLstat(const char* path, struct stat* sb) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    return orig_lstat != nullptr ? orig_lstat(path, sb) : -1;
+}
+
+using FstatatFn = int (*)(int, const char*, struct stat*, int);
+FstatatFn orig_fstatat = nullptr;
+FstatatFn orig_fstatat64 = nullptr;
+
+int MyFstatat(int dirfd, const char* path, struct stat* sb, int flag) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    return orig_fstatat != nullptr ? orig_fstatat(dirfd, path, sb, flag) : -1;
+}
+
+int MyFstatat64(int dirfd, const char* path, struct stat* sb, int flag) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    return orig_fstatat64 != nullptr ? orig_fstatat64(dirfd, path, sb, flag) : -1;
+}
+
+using AccessFn = int (*)(const char*, int);
+AccessFn orig_access = nullptr;
+
+int MyAccess(const char* path, int mode) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (!tls_bypass && g_hide_env_traces) {
+        if (IsSensitiveEnvPath(path)) {
+            errno = ENOENT;
+            return -1;
+        }
+        if ((mode & W_OK) != 0 && IsReadOnlySystemPath(path)) {
+            errno = EROFS;
+            return -1;
+        }
+    }
+    return orig_access != nullptr ? orig_access(path, mode) : -1;
+}
+
+using FaccessatFn = int (*)(int, const char*, int, int);
+FaccessatFn orig_faccessat = nullptr;
+
+int MyFaccessat(int dirfd, const char* path, int mode, int flags) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (!tls_bypass && g_hide_env_traces) {
+        if (IsSensitiveEnvPath(path)) {
+            errno = ENOENT;
+            return -1;
+        }
+        if ((mode & W_OK) != 0 && IsReadOnlySystemPath(path)) {
+            errno = EROFS;
+            return -1;
+        }
+    }
+    return orig_faccessat != nullptr ? orig_faccessat(dirfd, path, mode, flags) : -1;
+}
+
+// ---- opendir / readdir / closedir（过滤 /sys/devices/system/cpu/cpuN） ---
+using OpendirFn = DIR* (*)(const char*);
+OpendirFn orig_opendir = nullptr;
+
+using ReaddirFn = struct dirent* (*)(DIR*);
+ReaddirFn orig_readdir = nullptr;
+ReaddirFn orig_readdir64 = nullptr;
+
+using ClosedirFn = int (*)(DIR*);
+ClosedirFn orig_closedir = nullptr;
+
+bool ShouldSkipCpuDirent(const char* name) {
+    if (name == nullptr || strncmp(name, "cpu", 3) != 0) return false;
+    const char* p = name + 3;
+    if (*p == '\0') return false;
+    for (const char* c = p; *c != '\0'; ++c) {
+        if (!std::isdigit(static_cast<unsigned char>(*c))) return false;
+    }
+    long idx = std::strtol(p, nullptr, 10);
+    return g_cpu_cores > 0 && idx >= g_cpu_cores;
+}
+
+DIR* MyOpendir(const char* name) {
+    SHADOWHOOK_STACK_SCOPE();
+    DIR* dir = orig_opendir != nullptr ? orig_opendir(name) : nullptr;
+    if (dir != nullptr && name != nullptr && g_cpu_cores > 0) {
+        std::string p(name);
+        while (p.size() > 1 && p.back() == '/') p.pop_back();
+        if (p == "/sys/devices/system/cpu") {
+            std::lock_guard<std::mutex> lk(g_cpu_dir_mu);
+            g_cpu_dirs.insert(dir);
+        }
+    }
+    return dir;
+}
+
+bool IsTrackedCpuDir(DIR* dir) {
+    if (dir == nullptr || g_cpu_cores <= 0) return false;
+    std::lock_guard<std::mutex> lk(g_cpu_dir_mu);
+    return g_cpu_dirs.find(dir) != g_cpu_dirs.end();
+}
+
+struct dirent* MyReaddir(DIR* dir) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (orig_readdir == nullptr) return nullptr;
+    bool filter_cpu = IsTrackedCpuDir(dir);
+    while (true) {
+        struct dirent* ent = orig_readdir(dir);
+        if (ent == nullptr) return nullptr;
+        if (filter_cpu && ShouldSkipCpuDirent(ent->d_name)) continue;
+        return ent;
+    }
+}
+
+struct dirent* MyReaddir64(DIR* dir) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (orig_readdir64 == nullptr) return nullptr;
+    bool filter_cpu = IsTrackedCpuDir(dir);
+    while (true) {
+        struct dirent* ent = orig_readdir64(dir);
+        if (ent == nullptr) return nullptr;
+        if (filter_cpu && ShouldSkipCpuDirent(ent->d_name)) continue;
+        return ent;
+    }
+}
+
+int MyClosedir(DIR* dir) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (dir != nullptr) {
+        std::lock_guard<std::mutex> lk(g_cpu_dir_mu);
+        g_cpu_dirs.erase(dir);
+    }
+    return orig_closedir != nullptr ? orig_closedir(dir) : -1;
+}
+
+// ---- sysconf / statvfs / statvfs64 / statfs / statfs64 -------------------
 using SysconfFn = long (*)(int);
 SysconfFn orig_sysconf = nullptr;
 
@@ -474,30 +899,71 @@ long MySysconf(int name) {
 
 using StatvfsFn = int (*)(const char*, struct statvfs*);
 StatvfsFn orig_statvfs = nullptr;
+StatvfsFn orig_statvfs64 = nullptr;
+
+void PatchStatvfsBuf(struct statvfs* buf) {
+    if (buf == nullptr || g_storage_total_bytes <= 0) return;
+    unsigned long frsize = buf->f_frsize != 0 ? buf->f_frsize : 4096UL;
+    buf->f_blocks = static_cast<fsblkcnt_t>(g_storage_total_bytes / frsize);
+    buf->f_bfree = static_cast<fsblkcnt_t>(g_storage_free_bytes / frsize);
+    buf->f_bavail = static_cast<fsblkcnt_t>(g_storage_free_bytes / frsize);
+}
 
 int MyStatvfs(const char* path, struct statvfs* buf) {
     SHADOWHOOK_STACK_SCOPE();
     int r = orig_statvfs != nullptr ? orig_statvfs(path, buf) : -1;
-    if (r == 0 && buf != nullptr && g_storage_total_bytes > 0 && IsDataPath(path)) {
-        unsigned long frsize = buf->f_frsize != 0 ? buf->f_frsize : 4096UL;
-        buf->f_blocks = static_cast<unsigned long>(g_storage_total_bytes / frsize);
-        buf->f_bfree = static_cast<unsigned long>(g_storage_free_bytes / frsize);
-        buf->f_bavail = static_cast<unsigned long>(g_storage_free_bytes / frsize);
-    }
+    if (r == 0 && IsDataPath(path)) PatchStatvfsBuf(buf);
+    return r;
+}
+
+int MyStatvfs64(const char* path, struct statvfs* buf) {
+    SHADOWHOOK_STACK_SCOPE();
+    int r = orig_statvfs64 != nullptr ? orig_statvfs64(path, buf) : -1;
+    if (r == 0 && IsDataPath(path)) PatchStatvfsBuf(buf);
     return r;
 }
 
 using StatfsFn = int (*)(const char*, struct statfs*);
 StatfsFn orig_statfs = nullptr;
+StatfsFn orig_statfs64 = nullptr;
+
+void PatchStatfsBuf(struct statfs* buf) {
+    if (buf == nullptr || g_storage_total_bytes <= 0) return;
+    unsigned long bsize = buf->f_bsize != 0 ? static_cast<unsigned long>(buf->f_bsize) : 4096UL;
+    buf->f_blocks = static_cast<uint64_t>(g_storage_total_bytes / bsize);
+    buf->f_bfree = static_cast<uint64_t>(g_storage_free_bytes / bsize);
+    buf->f_bavail = static_cast<uint64_t>(g_storage_free_bytes / bsize);
+}
 
 int MyStatfs(const char* path, struct statfs* buf) {
     SHADOWHOOK_STACK_SCOPE();
     int r = orig_statfs != nullptr ? orig_statfs(path, buf) : -1;
-    if (r == 0 && buf != nullptr && g_storage_total_bytes > 0 && IsDataPath(path)) {
-        unsigned long bsize = buf->f_bsize != 0 ? buf->f_bsize : 4096UL;
-        buf->f_blocks = static_cast<unsigned long>(g_storage_total_bytes / bsize);
-        buf->f_bfree = static_cast<unsigned long>(g_storage_free_bytes / bsize);
-        buf->f_bavail = static_cast<unsigned long>(g_storage_free_bytes / bsize);
+    if (r == 0 && IsDataPath(path)) PatchStatfsBuf(buf);
+    return r;
+}
+
+int MyStatfs64(const char* path, struct statfs* buf) {
+    SHADOWHOOK_STACK_SCOPE();
+    int r = orig_statfs64 != nullptr ? orig_statfs64(path, buf) : -1;
+    if (r == 0 && IsDataPath(path)) PatchStatfsBuf(buf);
+    return r;
+}
+
+// ---- clock_gettime（仅偏移 CLOCK_BOOTTIME，决不触碰 CLOCK_MONOTONIC） ----
+using ClockGettimeFn = int (*)(clockid_t, struct timespec*);
+ClockGettimeFn orig_clock_gettime = nullptr;
+
+int MyClockGettime(clockid_t clk_id, struct timespec* tp) {
+    SHADOWHOOK_STACK_SCOPE();
+    int r = orig_clock_gettime != nullptr ? orig_clock_gettime(clk_id, tp) : -1;
+    if (r == 0 && tp != nullptr && g_boot_offset_ms != 0 &&
+        (clk_id == CLOCK_BOOTTIME || clk_id == CLOCK_BOOTTIME_ALARM)) {
+        long long total_ns = static_cast<long long>(tp->tv_sec) * 1000000000LL +
+                             static_cast<long long>(tp->tv_nsec) +
+                             g_boot_offset_ms * 1000000LL;
+        if (total_ns < 1000000000LL) total_ns = 1000000000LL;
+        tp->tv_sec = static_cast<time_t>(total_ns / 1000000000LL);
+        tp->tv_nsec = static_cast<long>(total_ns % 1000000000LL);
     }
     return r;
 }
@@ -511,8 +977,6 @@ int MyGetifaddrs(struct ifaddrs** ifap) {
     int result = orig_getifaddrs != nullptr ? orig_getifaddrs(ifap) : -1;
     if (result != 0 || !g_hide_vpn || ifap == nullptr) return result;
 
-    // bionic frees the list node by node, so a detached node with a null
-    // ifa_next can be released on its own through freeifaddrs().
     struct ifaddrs** link = ifap;
     while (*link != nullptr) {
         struct ifaddrs* item = *link;
@@ -534,6 +998,39 @@ unsigned int MyIfNameToIndex(const char* name) {
     SHADOWHOOK_STACK_SCOPE();
     if (g_hide_vpn && IsVpnInterface(name)) return 0;
     return orig_if_nametoindex != nullptr ? orig_if_nametoindex(name) : 0;
+}
+
+// ---- OpenGL ES glGetString（libGLESv2.so / libGLESv1_CM.so） -------------
+using GlGetStringFn = const unsigned char* (*)(unsigned int);
+GlGetStringFn orig_gles2_get_string = nullptr;
+GlGetStringFn orig_gles1_get_string = nullptr;
+
+const unsigned char* LookupGlString(unsigned int name) {
+    switch (name) {
+        case 0x1F00:  // GL_VENDOR
+            return g_gl_vendor.empty() ? nullptr
+                                       : reinterpret_cast<const unsigned char*>(g_gl_vendor.c_str());
+        case 0x1F01:  // GL_RENDERER
+            return g_gl_renderer.empty() ? nullptr
+                                         : reinterpret_cast<const unsigned char*>(g_gl_renderer.c_str());
+        case 0x1F02:  // GL_VERSION
+            return g_gl_version.empty() ? nullptr
+                                        : reinterpret_cast<const unsigned char*>(g_gl_version.c_str());
+        default:
+            return nullptr;
+    }
+}
+
+const unsigned char* MyGles2GetString(unsigned int name) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (const unsigned char* s = LookupGlString(name)) return s;
+    return orig_gles2_get_string != nullptr ? orig_gles2_get_string(name) : nullptr;
+}
+
+const unsigned char* MyGles1GetString(unsigned int name) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (const unsigned char* s = LookupGlString(name)) return s;
+    return orig_gles1_get_string != nullptr ? orig_gles1_get_string(name) : nullptr;
 }
 
 // ---- Vulkan deviceName ----------------------------------------------------
@@ -598,9 +1095,58 @@ void InstallHooks() {
     HookSym("libc.so", "statvfs",
             reinterpret_cast<void*>(MyStatvfs),
             reinterpret_cast<void**>(&orig_statvfs));
+    HookSym("libc.so", "statvfs64",
+            reinterpret_cast<void*>(MyStatvfs64),
+            reinterpret_cast<void**>(&orig_statvfs64));
     HookSym("libc.so", "statfs",
             reinterpret_cast<void*>(MyStatfs),
             reinterpret_cast<void**>(&orig_statfs));
+    HookSym("libc.so", "statfs64",
+            reinterpret_cast<void*>(MyStatfs64),
+            reinterpret_cast<void**>(&orig_statfs64));
+
+    if (g_cpu_cores > 0) {
+        HookSym("libc.so", "opendir",
+                reinterpret_cast<void*>(MyOpendir),
+                reinterpret_cast<void**>(&orig_opendir));
+        HookSym("libc.so", "readdir",
+                reinterpret_cast<void*>(MyReaddir),
+                reinterpret_cast<void**>(&orig_readdir));
+        HookSym("libc.so", "readdir64",
+                reinterpret_cast<void*>(MyReaddir64),
+                reinterpret_cast<void**>(&orig_readdir64));
+        HookSym("libc.so", "closedir",
+                reinterpret_cast<void*>(MyClosedir),
+                reinterpret_cast<void**>(&orig_closedir));
+    }
+
+    if (g_hide_env_traces) {
+        HookSym("libc.so", "stat",
+                reinterpret_cast<void*>(MyStat),
+                reinterpret_cast<void**>(&orig_stat));
+        HookSym("libc.so", "lstat",
+                reinterpret_cast<void*>(MyLstat),
+                reinterpret_cast<void**>(&orig_lstat));
+        HookSym("libc.so", "fstatat",
+                reinterpret_cast<void*>(MyFstatat),
+                reinterpret_cast<void**>(&orig_fstatat));
+        HookSym("libc.so", "fstatat64",
+                reinterpret_cast<void*>(MyFstatat64),
+                reinterpret_cast<void**>(&orig_fstatat64));
+        HookSym("libc.so", "access",
+                reinterpret_cast<void*>(MyAccess),
+                reinterpret_cast<void**>(&orig_access));
+        HookSym("libc.so", "faccessat",
+                reinterpret_cast<void*>(MyFaccessat),
+                reinterpret_cast<void**>(&orig_faccessat));
+    }
+
+    if (g_boot_offset_ms != 0) {
+        HookSym("libc.so", "clock_gettime",
+                reinterpret_cast<void*>(MyClockGettime),
+                reinterpret_cast<void**>(&orig_clock_gettime));
+    }
+
     if (g_hide_vpn) {
         HookSym("libc.so", "getifaddrs",
                 reinterpret_cast<void*>(MyGetifaddrs),
@@ -608,6 +1154,15 @@ void InstallHooks() {
         HookSym("libc.so", "if_nametoindex",
                 reinterpret_cast<void*>(MyIfNameToIndex),
                 reinterpret_cast<void**>(&orig_if_nametoindex));
+    }
+
+    if (!g_gl_vendor.empty() || !g_gl_renderer.empty() || !g_gl_version.empty()) {
+        HookSym("libGLESv2.so", "glGetString",
+                reinterpret_cast<void*>(MyGles2GetString),
+                reinterpret_cast<void**>(&orig_gles2_get_string));
+        HookSym("libGLESv1_CM.so", "glGetString",
+                reinterpret_cast<void*>(MyGles1GetString),
+                reinterpret_cast<void**>(&orig_gles1_get_string));
     }
 
     if (!g_vulkan_device_name.empty()) {
@@ -633,7 +1188,7 @@ std::string JStringToStd(JNIEnv* env, jstring s) {
 
 }  // namespace
 
-extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* /*vm*/, void* /*reserved*/) {
     shadowhook_init(SHADOWHOOK_MODE_SHARED, false);
     return JNI_VERSION_1_6;
 }
@@ -643,12 +1198,14 @@ Java_killua_dev_confundo_hooks_NativeBridge_nativeInstall(
         JNIEnv* env, jclass /*clazz*/,
         jobjectArray keys, jobjectArray values,
         jstring cacheDir, jstring kernel, jstring kernelVersion,
-        jint cpuCores, jlong cpuMaxFreqKhz, jlong memTotalBytes,
-        jlong storageTotalBytes, jlong storageFreeBytes,
-        jstring vulkanDeviceName, jboolean hideVpn) {
+        jint cpuCores, jlong cpuMaxFreqKhz, jstring cpuModel,
+        jlong memTotalBytes, jlong storageTotalBytes, jlong storageFreeBytes,
+        jstring vulkanDeviceName,
+        jstring glVendor, jstring glRenderer, jstring glVersion,
+        jlong bootOffsetMs, jboolean hideVpn, jboolean hideEnvTraces) {
     bool expected = false;
     if (!g_installed.compare_exchange_strong(expected, true)) {
-        return JNI_TRUE;  // 已安装，幂等返回。
+        return JNI_TRUE;
     }
 
     g_cache_dir = JStringToStd(env, cacheDir);
@@ -656,11 +1213,17 @@ Java_killua_dev_confundo_hooks_NativeBridge_nativeInstall(
     g_kernel_version = JStringToStd(env, kernelVersion);
     g_cpu_cores = cpuCores > 0 ? cpuCores : 0;
     g_cpu_max_freq_khz = cpuMaxFreqKhz > 0 ? cpuMaxFreqKhz : 0;
+    g_cpu_model = JStringToStd(env, cpuModel);
     g_mem_total_bytes = memTotalBytes > 0 ? memTotalBytes : 0;
     g_storage_total_bytes = storageTotalBytes > 0 ? storageTotalBytes : 0;
     g_storage_free_bytes = storageFreeBytes > 0 ? storageFreeBytes : 0;
     g_vulkan_device_name = JStringToStd(env, vulkanDeviceName);
+    g_gl_vendor = JStringToStd(env, glVendor);
+    g_gl_renderer = JStringToStd(env, glRenderer);
+    g_gl_version = JStringToStd(env, glVersion);
+    g_boot_offset_ms = bootOffsetMs;
     g_hide_vpn = hideVpn == JNI_TRUE;
+    g_hide_env_traces = hideEnvTraces == JNI_TRUE;
 
     jsize count = keys != nullptr ? env->GetArrayLength(keys) : 0;
     for (jsize i = 0; i < count; ++i) {

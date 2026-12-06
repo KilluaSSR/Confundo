@@ -162,8 +162,11 @@
     <string name="detail_item_dev_options_enabled">开发者选项开关</string>
     <string name="detail_item_adb_enabled">USB 调试开关</string>
     <string name="detail_item_adb_wifi_enabled">无线调试开关</string>
+    <string name="detail_item_hide_env_traces">隐藏 Root 与虚拟环境痕迹</string>
     <string name="detail_item_input_devices">输入外设指纹</string>
     <string name="detail_item_audio_devices">音频硬件指纹</string>
+    <string name="detail_item_camera_spec">相机硬件指纹</string>
+    <string name="detail_item_install_source">应用安装来源</string>
     <string name="detail_item_step_count">开机累计步数</string>
     <string name="detail_item_barometer">气压计</string>
 
@@ -281,6 +284,12 @@
     <string name="privacy_magnetic_sensor_title">地磁传感器</string>
     <string name="privacy_block_magnetic_sensor_user">阻止用户应用读取地磁传感器</string>
     <string name="privacy_block_magnetic_sensor_system">阻止系统应用读取地磁传感器</string>
+    <string name="privacy_light_sensor_title">光线传感器</string>
+    <string name="privacy_block_light_sensor_user">阻止用户应用读取光线传感器</string>
+    <string name="privacy_block_light_sensor_system">阻止系统应用读取光线传感器</string>
+    <string name="privacy_audio_state_title">通话与麦克风状态</string>
+    <string name="privacy_block_audio_state_user">阻止用户应用探测通话与录音状态</string>
+    <string name="privacy_block_audio_state_system">阻止系统应用探测通话与录音状态</string>
     <string name="privacy_exceptions_title">例外</string>
     <string name="privacy_exceptions_empty">暂无例外应用</string>
     <string name="privacy_add_apps_title">添加应用</string>
