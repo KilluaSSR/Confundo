@@ -60,7 +60,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "15", sdkInt = 35,
             kernelOptions = listOf("6.1.75", "6.1.90"),
             refreshRates = listOf(120), glRenderer = "Mali-G715-Immortalis MC12",
-            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "Google",
+            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "STMicroelectronics",
         ),
         DeviceProfile(
             brand = "google", manufacturer = "Google",
@@ -69,7 +69,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.15.137", "5.15.148"),
             refreshRates = listOf(120), glRenderer = "Mali-G715-Immortalis MC10",
-            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "Google",
+            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "STMicroelectronics",
         ),
         DeviceProfile(
             brand = "samsung", manufacturer = "samsung",
@@ -78,7 +78,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.15.137", "5.15.149"),
             refreshRates = listOf(120), glRenderer = "Adreno (TM) 750",
-            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Samsung",
+            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "STMicroelectronics",
         ),
         DeviceProfile(
             brand = "samsung", manufacturer = "samsung",
@@ -87,7 +87,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.15.94", "5.15.137"),
             refreshRates = listOf(120), glRenderer = "Adreno (TM) 740",
-            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Samsung",
+            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "STMicroelectronics",
         ),
         DeviceProfile(
             brand = "Xiaomi", manufacturer = "Xiaomi",
@@ -96,7 +96,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.15.123", "5.15.149"),
             refreshRates = listOf(120), glRenderer = "Adreno (TM) 750",
-            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Xiaomi",
+            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Bosch",
         ),
         DeviceProfile(
             brand = "OnePlus", manufacturer = "OnePlus",
@@ -105,7 +105,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.15.137", "6.1.57"),
             refreshRates = listOf(120), glRenderer = "Adreno (TM) 750",
-            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "OnePlus",
+            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Bosch",
         ),
         DeviceProfile(
             brand = "vivo", manufacturer = "vivo",
@@ -114,7 +114,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.15.137", "6.1.57"),
             refreshRates = listOf(120), glRenderer = "Mali-G720-Immortalis MC12",
-            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "MTK",
+            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "TDK-Invensense",
         ),
         DeviceProfile(
             brand = "OPPO", manufacturer = "OPPO",
@@ -123,7 +123,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.15.137", "6.1.57"),
             refreshRates = listOf(120), glRenderer = "Mali-G720-Immortalis MC12",
-            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "MTK",
+            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "Bosch",
         ),
         DeviceProfile(
             brand = "samsung", manufacturer = "samsung",
@@ -132,7 +132,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "13", sdkInt = 33,
             kernelOptions = listOf("5.10.177", "5.10.198"),
             refreshRates = listOf(120), glRenderer = "Adreno (TM) 730",
-            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Samsung",
+            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "STMicroelectronics",
         ),
         DeviceProfile(
             brand = "Xiaomi", manufacturer = "Xiaomi",
@@ -141,7 +141,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "13", sdkInt = 33,
             kernelOptions = listOf("5.15.78", "5.15.94"),
             refreshRates = listOf(120), glRenderer = "Adreno (TM) 740",
-            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Xiaomi",
+            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Bosch",
         ),
         DeviceProfile(
             brand = "motorola", manufacturer = "motorola",
@@ -150,7 +150,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "14", sdkInt = 34,
             kernelOptions = listOf("5.4.210", "5.10.149"),
             refreshRates = listOf(120), glRenderer = "Adreno (TM) 619",
-            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Motorola",
+            glVendor = "Qualcomm", openglVersion = "OpenGL ES 3.2", sensorVendor = "Bosch",
         ),
         DeviceProfile(
             brand = "google", manufacturer = "Google",
@@ -159,7 +159,7 @@ object DeviceProfiles {
             cpuCores = 8, androidVersion = "13", sdkInt = 33,
             kernelOptions = listOf("5.10.157", "5.10.177"),
             refreshRates = listOf(90), glRenderer = "Mali-G710 MC10",
-            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "Google",
+            glVendor = "ARM", openglVersion = "OpenGL ES 3.2", sensorVendor = "STMicroelectronics",
         ),
     )
 
