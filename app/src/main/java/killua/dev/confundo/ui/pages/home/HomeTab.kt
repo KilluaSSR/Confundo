@@ -60,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import killua.dev.arsenal.core.overlay.BottomSheetTransition
 import killua.dev.arsenal.core.overlay.SimpleMenuItem
 import killua.dev.arsenal.core.overlay.SimpleMenuMode
 import killua.dev.arsenal.material.ArsenalTokens
@@ -259,37 +260,51 @@ fun HomeTab() {
                     onToggleSelectAll = { viewModel.dispatch(HomeIntent.ToggleSelectAllVisible) },
                     onOpenBatchActions = {
                         overlay?.bottomSheet { dismiss ->
-                            var templates by remember { mutableStateOf<List<TemplateItem>?>(null) }
-                            val pickerTemplates = templates
-                            if (pickerTemplates == null) {
-                                val batch: (HomeIntent) -> Unit = { intent ->
+                            BatchActionsSheet(
+                                selectedCount = state.selectedPkgs.size,
+                                onJavaOn = {
                                     dismiss()
-                                    viewModel.dispatch(intent)
-                                }
-                                BatchActionsSheet(
-                                    selectedCount = state.selectedPkgs.size,
-                                    onJavaOn = { batch(HomeIntent.BatchSetEnabled(true)) },
-                                    onJavaOff = { batch(HomeIntent.BatchSetEnabled(false)) },
-                                    onNativeOn = { batch(HomeIntent.BatchSetNativeHook(true)) },
-                                    onNativeOff = { batch(HomeIntent.BatchSetNativeHook(false)) },
-                                    onResetOn = { batch(HomeIntent.BatchSetAutoReset(true)) },
-                                    onResetOff = { batch(HomeIntent.BatchSetAutoReset(false)) },
-                                    onApplyTemplate = {
-                                        scope.launch {
-                                            val loaded = viewModel.loadTemplates()
-                                            if (loaded.isNotEmpty()) templates = loaded
+                                    viewModel.dispatch(HomeIntent.BatchSetEnabled(true))
+                                },
+                                onJavaOff = {
+                                    dismiss()
+                                    viewModel.dispatch(HomeIntent.BatchSetEnabled(false))
+                                },
+                                onNativeOn = {
+                                    dismiss()
+                                    viewModel.dispatch(HomeIntent.BatchSetNativeHook(true))
+                                },
+                                onNativeOff = {
+                                    dismiss()
+                                    viewModel.dispatch(HomeIntent.BatchSetNativeHook(false))
+                                },
+                                onResetOn = {
+                                    dismiss()
+                                    viewModel.dispatch(HomeIntent.BatchSetAutoReset(true))
+                                },
+                                onResetOff = {
+                                    dismiss()
+                                    viewModel.dispatch(HomeIntent.BatchSetAutoReset(false))
+                                },
+                                onApplyTemplate = {
+                                    scope.launch {
+                                        val loaded = viewModel.loadTemplates()
+                                        if (loaded.isNotEmpty()) {
+                                            overlay?.bottomSheet(
+                                                transition = BottomSheetTransition.Stack,
+                                            ) { pickerDismiss ->
+                                                TemplatePickerSheet(
+                                                    templates = loaded,
+                                                    onPick = { templateId ->
+                                                        pickerDismiss()
+                                                        viewModel.dispatch(HomeIntent.ApplyTemplate(templateId))
+                                                    },
+                                                )
+                                            }
                                         }
-                                    },
-                                )
-                            } else {
-                                TemplatePickerSheet(
-                                    templates = pickerTemplates,
-                                    onPick = { templateId ->
-                                        dismiss()
-                                        viewModel.dispatch(HomeIntent.ApplyTemplate(templateId))
-                                    },
-                                )
-                            }
+                                    }
+                                },
+                            )
                         }
                     },
                 )
