@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -96,7 +98,14 @@ fun HomeTab() {
     LaunchedEffect(Unit) { viewModel.dispatch(HomeIntent.Load) }
     BackHandler(selecting) { viewModel.dispatch(HomeIntent.ClearSelection) }
 
-    var fabMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    val search = rememberTextFieldState(state.searchQuery)
+    val searching = search.text.isNotEmpty() || state.searchQuery.isNotEmpty()
+    LaunchedEffect(search) {
+        snapshotFlow { search.text.toString() }.collect {
+            viewModel.dispatch(HomeIntent.SetSearchQuery(it))
+        }
+    }
+    var fabMenuExpanded by rememberSaveable(searching) { mutableStateOf(false) }
     BackHandler(fabMenuExpanded) { fabMenuExpanded = false }
 
     val applyAllTitle = stringResource(R.string.dialog_apply_all_title)
@@ -108,7 +117,7 @@ fun HomeTab() {
         title = stringResource(R.string.app_name),
         actions = { FilterMenu(state, viewModel::dispatch) },
         floatingActionButton = {
-            ArsenalFabMenu(
+            if (!searching) ArsenalFabMenu(
                 spec = FabMenuSpec(
                     id = "home_fab",
                     items = listOf(
@@ -164,8 +173,7 @@ fun HomeTab() {
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             Column(Modifier.fillMaxSize()) {
                 ArsenalSearchBar(
-                    query = state.searchQuery,
-                    onQueryChange = { viewModel.dispatch(HomeIntent.SetSearchQuery(it)) },
+                    textFieldState = search,
                     expansionMode = SearchExpansionMode.Inline,
                     placeholder = stringResource(R.string.search_hint),
                     clearContentDescription = stringResource(R.string.cd_search_clear),

@@ -4,6 +4,7 @@ import com.highcapable.yukihookapi.annotation.xposed.InjectYukiHookWithXposed
 import com.highcapable.yukihookapi.hook.factory.encase
 import com.highcapable.yukihookapi.hook.log.YLog
 import com.highcapable.yukihookapi.hook.xposed.proxy.IYukiHookXposedInit
+import killua.dev.confundo.BuildConfig
 import killua.dev.confundo.data.InjectMode
 import killua.dev.confundo.hooks.delegates.ActivationTimeHooks
 import killua.dev.confundo.hooks.delegates.AlbumMetadataHooks
@@ -32,7 +33,7 @@ import killua.dev.confundo.hooks.delegates.VpnHooks
 import killua.dev.confundo.hooks.delegates.WirelessAndPeripheralHooks
 import killua.dev.confundo.ui.pages.home.FieldKeys
 
-@InjectYukiHookWithXposed
+@InjectYukiHookWithXposed(modulePackageName = BuildConfig.APPLICATION_ID)
 object HookEntry : IYukiHookXposedInit {
 
     private const val PHONE_PACKAGE = "com.android.phone"

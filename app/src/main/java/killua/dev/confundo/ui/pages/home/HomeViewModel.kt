@@ -116,15 +116,23 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    override fun onIntentError(intent: HomeIntent, throwable: Throwable) {
+        if (intent == HomeIntent.Load || intent == HomeIntent.Refresh) {
+            setState { copy(phase = HomePhase.Ready, isRefreshing = false) }
+            notify(context.getString(R.string.home_load_failed))
+        }
+    }
+
     private fun notify(message: String) {
         overlay.snackbar(message)
     }
 
     private fun observeEnabledChanges() = viewModelScope.launch(Dispatchers.IO) {
-        repository.enabledChanges().collect { (pkg, enabled) ->
+        repository.enabledChanges().collect { changes ->
             setState {
                 copy(apps = apps.map {
-                    if (it.packageName == pkg) it.copy(isSpoofingEnabled = enabled) else it
+                    val enabled = changes[it.packageName]
+                    if (enabled != null && enabled != it.isSpoofingEnabled) it.copy(isSpoofingEnabled = enabled) else it
                 })
             }
         }
@@ -219,11 +227,13 @@ class HomeViewModel @Inject constructor(
         val scopeApps = current.apps.filter { app ->
             !app.isSystemApp || current.showSystemApps
         }
-        scopeApps.forEach { app ->
-            if (!app.isSpoofingEnabled) {
-                repository.applyRandom(app.packageName, autoReset = false)
-            } else {
-                repository.fillUnsetFields(app.packageName)
+        repository.batch {
+            scopeApps.forEach { app ->
+                if (!app.isSpoofingEnabled) {
+                    repository.applyRandom(app.packageName, autoReset = false)
+                } else {
+                    repository.fillUnsetFields(app.packageName)
+                }
             }
         }
         notify(context.getString(R.string.apply_all_done))
@@ -245,7 +255,7 @@ class HomeViewModel @Inject constructor(
     private suspend fun batchSetEnabled(enabled: Boolean) {
         val pkgs = currentState.selectedPkgs.toList()
         setState { copy(selectedPkgs = emptySet()) }
-        pkgs.forEach { repository.setEnabled(it, enabled) }
+        repository.batch { pkgs.forEach { repository.setEnabled(it, enabled) } }
         val res = if (enabled) R.string.feedback_enabled_done else R.string.feedback_disabled_done
         notify(context.getString(res, pkgs.size))
     }
@@ -253,9 +263,11 @@ class HomeViewModel @Inject constructor(
     private suspend fun batchSetNativeHook(enabled: Boolean) {
         val pkgs = currentState.selectedPkgs.toList()
         setState { copy(selectedPkgs = emptySet()) }
-        pkgs.forEach { pkg ->
-            if (enabled) repository.setEnabled(pkg, true)
-            repository.setAppNativeHook(pkg, enabled)
+        repository.batch {
+            pkgs.forEach { pkg ->
+                if (enabled) repository.setEnabled(pkg, true)
+                repository.setAppNativeHook(pkg, enabled)
+            }
         }
         val res = if (enabled) R.string.feedback_native_on_done else R.string.feedback_native_off_done
         notify(context.getString(res, pkgs.size))
@@ -264,7 +276,7 @@ class HomeViewModel @Inject constructor(
     private suspend fun batchSetAutoReset(autoReset: Boolean) {
         val pkgs = currentState.selectedPkgs.toList()
         setState { copy(selectedPkgs = emptySet()) }
-        pkgs.forEach { repository.setAutoReset(it, autoReset) }
+        repository.batch { pkgs.forEach { repository.setAutoReset(it, autoReset) } }
         val res = if (autoReset) R.string.feedback_reset_on_done else R.string.feedback_reset_off_done
         notify(context.getString(res, pkgs.size))
     }
@@ -272,7 +284,7 @@ class HomeViewModel @Inject constructor(
     private suspend fun applyTemplate(templateId: String) {
         val pkgs = currentState.selectedPkgs.toList()
         setState { copy(selectedPkgs = emptySet()) }
-        pkgs.forEach { repository.applyTemplate(it, templateId) }
+        repository.batch { pkgs.forEach { repository.applyTemplate(it, templateId) } }
         notify(context.getString(R.string.feedback_apply_template_done, pkgs.size))
     }
 

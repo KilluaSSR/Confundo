@@ -7,13 +7,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import killua.dev.arsenal.data.settings.SettingsStore
 import killua.dev.confundo.ui.pages.home.FieldKeys
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,6 +22,8 @@ import org.json.JSONArray
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 
 @Singleton
 class ConfigRepository @Inject constructor(
@@ -66,7 +69,7 @@ class ConfigRepository @Inject constructor(
     }
 
     /** 失效总线。 */
-    private val invalidations = MutableSharedFlow<String>(
+    private val invalidations = MutableSharedFlow<Set<String>>(
         replay = 0,
         extraBufferCapacity = 128,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -74,8 +77,24 @@ class ConfigRepository @Inject constructor(
 
     private val writeMutex = Mutex()
 
+    private class Batch : CoroutineContext.Element {
+        companion object Key : CoroutineContext.Key<Batch>
+        override val key = Key
+        val names = linkedSetOf<String>()
+    }
+
+    suspend fun batch(block: suspend () -> Unit) {
+        val batch = Batch()
+        try {
+            withContext(Dispatchers.IO + batch) { block() }
+        } finally {
+            if (batch.names.isNotEmpty()) invalidations.emit(batch.names)
+        }
+    }
+
     private suspend fun notifyChanged(name: String) {
-        invalidations.emit(name)
+        val batch = coroutineContext[Batch]
+        if (batch == null) invalidations.emit(setOf(name)) else batch.names.add(name)
     }
 
     // 每个 App 的配置
@@ -135,9 +154,9 @@ class ConfigRepository @Inject constructor(
 
     fun appConfigFlow(pkg: String): Flow<AppConfig> =
         invalidations
-            .onStart { emit(pkg) }
+            .onSubscription { emit(setOf(pkg)) }
             .mapNotNull { changed ->
-                if (changed == pkg || changed == FieldKeys.GLOBAL_PREFS) readAppConfig(pkg) else null
+                if (pkg in changed || FieldKeys.GLOBAL_PREFS in changed) readAppConfig(pkg) else null
             }
             .flowOn(Dispatchers.IO)
 
@@ -148,19 +167,12 @@ class ConfigRepository @Inject constructor(
         runCatching { context.prefs(pkg).getBoolean(FieldKeys.ENABLED, false) }.getOrDefault(false)
     }
 
-    fun enabledChanges(): Flow<Pair<String, Boolean>> =
-        flow {
-            invalidations.collect { changed ->
-                if (changed != TEMPLATES_PREFS &&
-                    changed != FieldKeys.GLOBAL_PREFS &&
-                    !changed.startsWith(TEMPLATE_PREFIX)
-                ) {
-                    val enabled = runCatching {
-                        context.prefs(changed).getBoolean(FieldKeys.ENABLED, false)
-                    }.getOrDefault(false)
-                    emit(changed to enabled)
-                }
+    fun enabledChanges(): Flow<Map<String, Boolean>> =
+        invalidations.mapNotNull { changed ->
+            val packages = changed.filterNot {
+                it == TEMPLATES_PREFS || it == FieldKeys.GLOBAL_PREFS || it.startsWith(TEMPLATE_PREFIX)
             }
+            if (packages.isEmpty()) null else enabledStates(packages)
         }.flowOn(Dispatchers.IO)
 
     suspend fun enabledStates(pkgs: List<String>): Map<String, Boolean> =
@@ -226,9 +238,9 @@ class ConfigRepository @Inject constructor(
 
     fun privacyExceptionsFlow(feature: PrivacyFeature): Flow<Set<String>> =
         invalidations
-            .onStart { emit(FieldKeys.GLOBAL_PREFS) }
+            .onSubscription { emit(setOf(FieldKeys.GLOBAL_PREFS)) }
             .mapNotNull { changed ->
-                if (changed == FieldKeys.GLOBAL_PREFS) readPrivacyExceptionsInternal(feature) else null
+                if (FieldKeys.GLOBAL_PREFS in changed) readPrivacyExceptionsInternal(feature) else null
             }
             .flowOn(Dispatchers.IO)
 
@@ -461,12 +473,8 @@ class ConfigRepository @Inject constructor(
 
     /** 当前设备已安装的包名集合（用于恢复时判断某个应用是否仍然存在）。 */
     suspend fun installedPackages(): Set<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            context.packageManager
-                .getInstalledApplications(PackageManager.GET_META_DATA)
-                .map { it.packageName }
-                .toSet()
-        }.getOrDefault(emptySet())
+        context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+            .mapTo(mutableSetOf()) { it.packageName }
     }
 
     /**
@@ -489,45 +497,60 @@ class ConfigRepository @Inject constructor(
         }.toMap()
     }
 
-    /** 将一整份配置写入指定 App（恢复时使用）。 */
-    suspend fun writeAppConfig(pkg: String, config: AppConfig) = write(pkg) {
-        val encodedDisabled = DisabledFieldsCodec.encode(config.disabledFields.intersect(validFieldKeys))
-        context.prefs(pkg).edit {
-            putBoolean(FieldKeys.ENABLED, config.enabled)
-            putBoolean(FieldKeys.AUTO_RESET, config.autoReset)
-            putBoolean(FieldKeys.NATIVE_HOOK_ENABLED, config.nativeHookEnabled)
-            putString(FieldKeys.INJECT_MODE, config.injectMode.storage)
-            FieldKeys.fieldEntries.forEach { (k, _) ->
-                val v = config.fields[k].orEmpty()
-                if (v.isNotBlank()) putString(k, v) else remove(k)
-            }
-            if (encodedDisabled.isEmpty()) remove(FieldKeys.DISABLED_FIELDS)
-            else putString(FieldKeys.DISABLED_FIELDS, encodedDisabled)
-        }
-    }
-
     /** 导出全部模版详情（供备份使用）。 */
     suspend fun exportTemplates(): List<TemplateDetail> = withContext(Dispatchers.IO) {
         readTemplateIds().map { id -> readTemplateDetailInternal(id) }
     }
 
-    /** 导入单个模版（按 id 覆盖，若不存在则追加到列表）。 */
-    suspend fun importTemplate(detail: TemplateDetail) {
-        writeTemplates(listOf(TEMPLATES_PREFS, templatePrefs(detail.id))) {
-            val prefsName = templatePrefs(detail.id)
-            val encodedDisabled = DisabledFieldsCodec.encode(detail.disabledFields.intersect(validFieldKeys))
-            context.prefs(prefsName).edit {
-                putString(TEMPLATE_NAME_KEY, detail.name)
-                FieldKeys.fieldEntries.forEach { (k, _) ->
-                    val v = detail.fields[k].orEmpty()
-                    if (v.isNotBlank()) putString(k, v) else remove(k)
-                }
-                if (encodedDisabled.isEmpty()) remove(FieldKeys.DISABLED_FIELDS)
-                else putString(FieldKeys.DISABLED_FIELDS, encodedDisabled)
-            }
-            val ids = readTemplateIds()
-            if (detail.id !in ids) writeTemplateIds(ids + detail.id)
+    internal suspend fun restore(
+        apps: Map<String, Map<String, Any?>>,
+        templates: Map<String, Map<String, Any?>>,
+        exceptions: Map<String, String?>,
+        saveSettings: suspend () -> Unit,
+    ) = writeMutex.withLock {
+        val changes = apps.toMutableMap()
+        if (exceptions.isNotEmpty()) changes[FieldKeys.GLOBAL_PREFS] = exceptions
+        if (templates.isNotEmpty()) {
+            templates.forEach { (id, values) -> changes[templatePrefs(id)] = values }
+            val ids = readTemplateIds() union templates.keys
+            changes[TEMPLATES_PREFS] = mapOf(IDS_KEY to JSONArray(ids).toString())
         }
+        val undo = linkedMapOf<String, Map<String, Any?>>()
+        try {
+            changes.forEach { (name, values) ->
+                coroutineContext.ensureActive()
+                val before = context.prefs(name).all()
+                undo[name] = values.keys.associateWith { before[it] }
+                commit(name, values)
+            }
+            coroutineContext.ensureActive()
+            withContext(NonCancellable) { saveSettings() }
+        } catch (failure: Throwable) {
+            val rollbackErrors = mutableListOf<Throwable>()
+            undo.entries.reversed().forEach { (name, values) ->
+                runCatching { commit(name, values) }.onFailure { rollbackErrors.add(it) }
+            }
+            if (rollbackErrors.isNotEmpty()) {
+                throw IllegalStateException("恢复失败，部分配置未能回滚：${failure.message}", failure).apply {
+                    rollbackErrors.forEach(::addSuppressed)
+                }
+            }
+            throw failure
+        }
+        invalidations.emit(changes.keys)
+    }
+
+    private fun commit(name: String, values: Map<String, Any?>) {
+        val editor = context.prefs(name).edit()
+        values.forEach { (key, value) ->
+            when (value) {
+                null -> editor.remove(key)
+                is Boolean -> editor.putBoolean(key, value)
+                is String -> editor.putString(key, value)
+                else -> error("配置类型错误：$key")
+            }
+        }
+        check(editor.commit()) { "配置写入失败：$name" }
     }
 
     private suspend fun write(pkg: String, block: () -> Unit) {
@@ -559,9 +582,7 @@ class ConfigRepository @Inject constructor(
     )
 
     private fun readTemplateIds(): List<String> {
-        val json = runCatching {
-            context.prefs(TEMPLATES_PREFS).getString(IDS_KEY, "[]")
-        }.getOrDefault("[]")
+        val json = context.prefs(TEMPLATES_PREFS).getString(IDS_KEY, "[]")
         return try {
             val arr = JSONArray(json)
             (0 until arr.length()).map { arr.getString(it) }
@@ -608,8 +629,8 @@ class ConfigRepository @Inject constructor(
 
     fun templatesFlow(): Flow<List<Template>> =
         invalidations
-            .onStart { emit(TEMPLATES_PREFS) }
-            .mapNotNull { changed -> if (changed == TEMPLATES_PREFS) readTemplates() else null }
+            .onSubscription { emit(setOf(TEMPLATES_PREFS)) }
+            .mapNotNull { changed -> if (TEMPLATES_PREFS in changed) readTemplates() else null }
             .flowOn(Dispatchers.IO)
 
     suspend fun getTemplates(): List<Template> = withContext(Dispatchers.IO) { readTemplates() }
@@ -672,9 +693,9 @@ class ConfigRepository @Inject constructor(
     fun templateDetailFlow(id: String): Flow<TemplateDetail> {
         val prefsName = templatePrefs(id)
         return invalidations
-            .onStart { emit(prefsName) }
+            .onSubscription { emit(setOf(prefsName)) }
             .mapNotNull { changed ->
-                if (changed == prefsName || changed == FieldKeys.GLOBAL_PREFS) {
+                if (prefsName in changed || FieldKeys.GLOBAL_PREFS in changed) {
                     readTemplateDetailInternal(id)
                 } else {
                     null
