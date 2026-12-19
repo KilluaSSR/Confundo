@@ -72,6 +72,7 @@ kavaref-extension = { module = "com.highcapable.kavaref:kavaref-extension", vers
 xposed-api = { module = "de.robv.android.xposed:api", version = "82" }
 shadowhook = { module = "com.bytedance.android:shadowhook", version.ref = "shadowhook" }
 arsenal-core = { group = "dev.killua.arsenal", name = "arsenal-core", version.ref = "arsenal" }
+arsenal-appmanager = { group = "dev.killua.arsenal", name = "arsenal-appmanager", version.ref = "arsenal" }
 arsenal-logging = { group = "dev.killua.arsenal", name = "arsenal-logging", version.ref = "arsenal" }
 arsenal-spi = { group = "dev.killua.arsenal", name = "arsenal-spi", version.ref = "arsenal" }
 arsenal-spi-processor = { group = "dev.killua.arsenal", name = "arsenal-spi-processor", version.ref = "arsenal" }

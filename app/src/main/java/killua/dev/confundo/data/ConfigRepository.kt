@@ -345,7 +345,7 @@ class ConfigRepository @Inject constructor(
     }
 
     /** 一键应用（针对未启用应用）：启用并随机填充所有非 [FieldState.Disabled] 的字段。 */
-    suspend fun applyRandom(pkg: String, autoReset: Boolean) {
+    suspend fun applyRandom(pkg: String, autoReset: Boolean, newApp: Boolean = false) {
         write(pkg) {
             val (allowActivation, allowBoot) = globalTimeFlags()
             val disabledSet = readDisabledSet(pkg)
@@ -353,6 +353,10 @@ class ConfigRepository @Inject constructor(
             context.prefs(pkg).edit {
                 putBoolean(FieldKeys.ENABLED, true)
                 putBoolean(FieldKeys.AUTO_RESET, autoReset)
+                if (newApp) {
+                    putString(FieldKeys.INJECT_MODE, InjectMode.IN_APP.storage)
+                    putBoolean(FieldKeys.NATIVE_HOOK_ENABLED, true)
+                }
                 values.forEach { (k, v) ->
                     if (!isFieldDisabled(k, disabledSet, allowActivation, allowBoot)) {
                         putString(k, v)

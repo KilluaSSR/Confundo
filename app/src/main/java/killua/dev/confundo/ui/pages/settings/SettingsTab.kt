@@ -107,6 +107,22 @@ fun SettingsTab() {
 // region Entries
 
 @SpiImpl
+class SpoofNewAppsEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SettingsEntry {
+    override val screen = SETTINGS_SCREEN
+    override val group = context.getString(R.string.settings_new_apps)
+    override val order = -1
+    override fun model() = SettingsItemModel.Switch(
+        definition = ConfundoSettings.spoofNewApps,
+        title = context.getString(R.string.settings_spoof_new_apps),
+        description = context.getString(R.string.settings_spoof_new_apps_summary),
+        icon = Icons.Rounded.Shield,
+        accent = SettingsAccent.Primary,
+    )
+}
+
+@SpiImpl
 class RefreshSwitchEntry @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : SettingsEntry {

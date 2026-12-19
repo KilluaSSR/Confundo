@@ -39,6 +39,7 @@ enum class DarkMode {
 
 object ConfundoSettings {
 
+    val spoofNewApps = boolSetting("spoof_new_apps", false)
     val autoRefreshEnabled = boolSetting("auto_refresh_enabled", false)
     val refreshIntervalDays = intSetting("auto_refresh_interval_days", DEFAULT_INTERVAL_DAYS)
     val lastRunMillis = longSetting("auto_refresh_last_run", 0L)

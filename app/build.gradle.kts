@@ -87,6 +87,7 @@ android {
 
 dependencies {
     implementation(libs.arsenal.core)
+    implementation(libs.arsenal.appmanager)
     implementation(libs.arsenal.logging)
     implementation(libs.arsenal.spi)
     implementation(libs.arsenal.data)
