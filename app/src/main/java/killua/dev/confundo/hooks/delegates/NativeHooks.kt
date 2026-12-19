@@ -17,6 +17,9 @@ object NativeHooks : HookDelegate {
     private var installed = false
 
     @Volatile
+    private var screenCaptureInstalled = false
+
+    @Volatile
     private var librariesLoaded = false
 
     // 加载顺序：ShadowHook -> 本模块。libconfundo 依赖 libshadowhook。
@@ -120,6 +123,26 @@ object NativeHooks : HookDelegate {
         if (ok) {
             installed = true
             YLog.info("Confundo native spoof installed for $packageName (${props.size} props)")
+        }
+    }
+
+    /** 独立挂载 Native 截屏/录屏探测屏蔽（可与设备指纹 Native Hook 组合生效）。 */
+    fun applyScreenCaptureBlock(pkg: String) {
+        if (screenCaptureInstalled) return
+        if (!ensureLibrariesLoaded()) {
+            YLog.warn("Confundo native libs not loaded, skip native screen-capture block")
+            return
+        }
+        val cacheDir = writableCacheDir(pkg)
+        val ok = runCatching {
+            NativeBridge.nativeInstallScreenCaptureBlock(cacheDir, true)
+        }.getOrElse {
+            YLog.error("nativeInstallScreenCaptureBlock failed", it)
+            false
+        }
+        if (ok) {
+            screenCaptureInstalled = true
+            YLog.info("Confundo native screen-capture block installed for $pkg")
         }
     }
 

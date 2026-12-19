@@ -11,7 +11,8 @@ enum class PrivacyFeature(val id: String, val exceptionsSpKey: String) {
     GRAVITY_SENSOR("gravity_sensor", FieldKeys.GRAVITY_SENSOR_EXCEPTIONS),
     MAGNETIC_SENSOR("magnetic_sensor", FieldKeys.MAGNETIC_SENSOR_EXCEPTIONS),
     LIGHT_SENSOR("light_sensor", FieldKeys.LIGHT_SENSOR_EXCEPTIONS),
-    AUDIO_STATE("audio_state", FieldKeys.AUDIO_STATE_EXCEPTIONS);
+    AUDIO_STATE("audio_state", FieldKeys.AUDIO_STATE_EXCEPTIONS),
+    SCREEN_CAPTURE("screen_capture", FieldKeys.SCREEN_CAPTURE_EXCEPTIONS);
 
     companion object {
         fun fromId(id: String?): PrivacyFeature =
@@ -59,6 +60,8 @@ object ConfundoSettings {
     val blockLightSensorSystem = boolSetting("block_light_sensor_system", false)
     val blockAudioStateUser = boolSetting("block_audio_state_user", false)
     val blockAudioStateSystem = boolSetting("block_audio_state_system", false)
+    val blockScreenCaptureUser = boolSetting("block_screen_capture_user", false)
+    val blockScreenCaptureSystem = boolSetting("block_screen_capture_system", false)
 
     val darkMode = enumSetting("dark_mode", DarkMode.System)
     val dynamicColor = boolSetting("dynamic_color", true)

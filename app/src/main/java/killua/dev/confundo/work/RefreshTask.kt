@@ -1,7 +1,6 @@
 package killua.dev.confundo.work
 
 import android.content.Context
-import killua.dev.arsenal.utils.packages.queryInstalledApplications
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -35,17 +34,8 @@ class RefreshTask @Inject constructor(
     override suspend fun execute(params: TaskParams, reporter: ProgressReporter): TaskResult =
         withContext(dispatchers.io) {
             try {
-                val pm = context.packageManager
-                val packages = queryInstalledApplications(pm)
-                    .map { it.packageName }
-                    .filter { it != context.packageName }
-
-                packages.forEach { pkg ->
-                    val cfg = configRepository.getAppConfig(pkg)
-                    if (cfg.enabled && cfg.autoReset) {
-                        configRepository.reshuffleFilledFields(pkg)
-                    }
-                }
+                val packages = configRepository.installedPackages() - context.packageName
+                configRepository.refreshEligibleApps(packages)
 
                 settingsStore.set(ConfundoSettings.lastRunMillis, System.currentTimeMillis())
                 TaskResult.Success()

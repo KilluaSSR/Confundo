@@ -446,9 +446,23 @@ class ConfigRepository @Inject constructor(
         }
     }
 
-    /** 定时自动重置：重新生成所有非 [FieldState.Disabled] 的字段。 */
-    suspend fun reshuffleFilledFields(pkg: String) {
-        write(pkg) {
+    internal suspend fun refreshEligibleApps(packages: Set<String>) = batch {
+        packages.forEach { pkg ->
+            coroutineContext.ensureActive()
+            refreshIfEligible(pkg)
+        }
+    }
+
+    /** 在同一把锁下检查开关和写入，未参与重置的应用不读取字段。 */
+    private suspend fun refreshIfEligible(pkg: String) {
+        writeMutex.withLock {
+            val eligible = runCatching {
+                val prefs = context.prefs(pkg)
+                prefs.getBoolean(FieldKeys.ENABLED, false) &&
+                    prefs.getBoolean(FieldKeys.AUTO_RESET, false)
+            }.getOrDefault(false)
+            if (!eligible) return
+
             val (allowActivation, allowBoot) = globalTimeFlags()
             val disabledSet = readDisabledSet(pkg)
             val fresh = randomFields(allowActivation, allowBoot)
@@ -460,6 +474,7 @@ class ConfigRepository @Inject constructor(
                 }
             }
         }
+        notifyChanged(pkg)
     }
 
     /** 清空所有 App 的某个字段值（移除键值回到 Unset）。 */
@@ -486,10 +501,7 @@ class ConfigRepository @Inject constructor(
             .mapTo(mutableSetOf()) { it.packageName }
     }
 
-    /**
-     * 导出所有「有意义」的 App 配置：即已启用、开启自动重置、存在禁用字段，或存在任意非空字段的应用。
-     * 返回包名到配置的映射，供备份使用。
-     */
+    /** 即使应用停用，也保留非默认选项和字段。 */
     suspend fun exportConfigs(): Map<String, AppConfig> = withContext(dispatchers.io) {
         val pm = context.packageManager
         val pkgs = runCatching {
@@ -498,11 +510,7 @@ class ConfigRepository @Inject constructor(
 
         pkgs.mapNotNull { pkg ->
             val cfg = runCatching { readAppConfig(pkg) }.getOrNull() ?: return@mapNotNull null
-            val hasData = cfg.enabled ||
-                cfg.autoReset ||
-                cfg.disabledFields.isNotEmpty() ||
-                cfg.fields.values.any { it.isNotBlank() }
-            if (hasData) pkg to cfg else null
+            if (cfg.hasBackupData()) pkg to cfg else null
         }.toMap()
     }
 
@@ -721,3 +729,7 @@ class ConfigRepository @Inject constructor(
         }
     }
 }
+
+internal fun ConfigRepository.AppConfig.hasBackupData(): Boolean =
+    enabled || autoReset || nativeHookEnabled || injectMode != InjectMode.IN_APP ||
+        disabledFields.isNotEmpty() || fields.values.any { it.isNotBlank() }

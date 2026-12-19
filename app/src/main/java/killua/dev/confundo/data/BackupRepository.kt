@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
+import killua.dev.arsenal.data.settings.SettingDefinition
 import killua.dev.arsenal.data.settings.SettingsStore
 import killua.dev.confundo.ui.pages.home.FieldKeys
 import killua.dev.arsenal.core.coroutine.DispatcherProvider
@@ -57,6 +58,8 @@ class BackupRepository @Inject constructor(
         private val booleans = with(ConfundoSettings) {
             mapOf(
                 "autoRefreshEnabled" to autoRefreshEnabled,
+                "spoofNewApps" to spoofNewApps,
+                KEY_NATIVE_HOOK to nativeHookEnabled,
                 "dynamicColor" to dynamicColor,
                 "randomizeActivationTime" to randomizeActivationTime,
                 "randomizeBootTime" to randomizeBootTime,
@@ -70,6 +73,8 @@ class BackupRepository @Inject constructor(
                 "blockLightSensorSystem" to blockLightSensorSystem,
                 "blockAudioStateUser" to blockAudioStateUser,
                 "blockAudioStateSystem" to blockAudioStateSystem,
+                "blockScreenCaptureUser" to blockScreenCaptureUser,
+                "blockScreenCaptureSystem" to blockScreenCaptureSystem,
             )
         }
         private val exceptions = mapOf(
@@ -78,8 +83,35 @@ class BackupRepository @Inject constructor(
             "magneticSensorExceptions" to PrivacyFeature.MAGNETIC_SENSOR,
             "lightSensorExceptions" to PrivacyFeature.LIGHT_SENSOR,
             "audioStateExceptions" to PrivacyFeature.AUDIO_STATE,
+            "screenCaptureExceptions" to PrivacyFeature.SCREEN_CAPTURE,
         )
         private val fieldKeys = FieldKeys.fieldEntries.map { it.first }.toSet()
+
+        internal fun booleanJson(read: (SettingDefinition<Boolean>) -> Boolean) = JSONObject().apply {
+            booleans.forEach { (key, setting) -> put(key, read(setting)) }
+        }
+
+        internal fun booleanUpdates(settings: JSONObject) = mutablePreferencesOf().apply {
+            booleans.forEach { (key, setting) ->
+                if (settings.has(key)) this[booleanPreferencesKey(setting.name)] = settings.getBoolean(key)
+            }
+        }
+
+        internal fun appOptionsJson(cfg: ConfigRepository.AppConfig) = JSONObject().apply {
+            put(KEY_ENABLED, cfg.enabled)
+            put(KEY_AUTO_RESET, cfg.autoReset)
+            put(KEY_NATIVE_HOOK, cfg.nativeHookEnabled)
+            put(KEY_INJECT_MODE, cfg.injectMode.storage)
+        }
+
+        internal fun appOptions(obj: JSONObject) = buildMap<String, Any> {
+            if (obj.has(KEY_ENABLED)) put(FieldKeys.ENABLED, obj.getBoolean(KEY_ENABLED))
+            if (obj.has(KEY_AUTO_RESET)) put(FieldKeys.AUTO_RESET, obj.getBoolean(KEY_AUTO_RESET))
+            if (obj.has(KEY_NATIVE_HOOK)) put(FieldKeys.NATIVE_HOOK_ENABLED, obj.getBoolean(KEY_NATIVE_HOOK))
+            if (obj.has(KEY_INJECT_MODE)) {
+                put(FieldKeys.INJECT_MODE, InjectMode.fromStorage(obj.getString(KEY_INJECT_MODE)).storage)
+            }
+        }
     }
 
     /** 恢复结果，用于向用户反馈。 */
@@ -104,14 +136,14 @@ class BackupRepository @Inject constructor(
     }
 
     private suspend fun buildBackupJson(): String {
+        settingsStore.awaitLoaded()
         val root = JSONObject()
         root.put(KEY_VERSION, BACKUP_VERSION)
         root.put(KEY_CREATED_AT, System.currentTimeMillis())
         root.put(KEY_APP_ID, context.packageName)
 
         // 应用级设置
-        val settingsObj = JSONObject().apply {
-            booleans.forEach { (key, setting) -> put(key, settingsStore.get(setting)) }
+        val settingsObj = booleanJson(settingsStore::get).apply {
             put(KEY_INTERVAL_DAYS, settingsStore.get(ConfundoSettings.refreshIntervalDays))
             put(KEY_DARK_MODE, settingsStore.get(ConfundoSettings.darkMode).toBackupInt())
             exceptions.forEach { (key, feature) ->
@@ -123,12 +155,8 @@ class BackupRepository @Inject constructor(
         // 每个 App 的配置
         val appsArr = JSONArray()
         configRepository.exportConfigs().forEach { (pkg, cfg) ->
-            val obj = JSONObject()
+            val obj = appOptionsJson(cfg)
             obj.put(KEY_PACKAGE, pkg)
-            obj.put(KEY_ENABLED, cfg.enabled)
-            obj.put(KEY_AUTO_RESET, cfg.autoReset)
-            obj.put(KEY_NATIVE_HOOK, cfg.nativeHookEnabled)
-            obj.put(KEY_INJECT_MODE, cfg.injectMode.storage)
             obj.put(KEY_FIELDS, JSONObject(cfg.fields))
             obj.put(KEY_DISABLED_FIELDS, disabledToJson(cfg.disabledFields))
             appsArr.put(obj)
@@ -181,10 +209,7 @@ class BackupRepository @Inject constructor(
 
         val installed = configRepository.installedPackages()
         val settings = if (root.has(KEY_SETTINGS)) root.getJSONObject(KEY_SETTINGS) else JSONObject()
-        val updates = mutablePreferencesOf()
-        booleans.forEach { (key, setting) ->
-            if (settings.has(key)) updates[booleanPreferencesKey(setting.name)] = settings.getBoolean(key)
-        }
+        val updates = booleanUpdates(settings)
         if (settings.has(KEY_INTERVAL_DAYS)) {
             updates[intPreferencesKey(ConfundoSettings.refreshIntervalDays.name)] = settings.getInt(KEY_INTERVAL_DAYS)
                 .coerceIn(ConfundoSettings.MIN_INTERVAL_DAYS, ConfundoSettings.MAX_INTERVAL_DAYS)
@@ -204,14 +229,7 @@ class BackupRepository @Inject constructor(
             if (pkg !in installed) {
                 skippedApps++
             } else {
-                apps[pkg] = obj.fields().apply {
-                    if (obj.has(KEY_ENABLED)) put(FieldKeys.ENABLED, obj.getBoolean(KEY_ENABLED))
-                    if (obj.has(KEY_AUTO_RESET)) put(FieldKeys.AUTO_RESET, obj.getBoolean(KEY_AUTO_RESET))
-                    if (obj.has(KEY_NATIVE_HOOK)) put(FieldKeys.NATIVE_HOOK_ENABLED, obj.getBoolean(KEY_NATIVE_HOOK))
-                    if (obj.has(KEY_INJECT_MODE)) {
-                        put(FieldKeys.INJECT_MODE, InjectMode.fromStorage(obj.getString(KEY_INJECT_MODE)).storage)
-                    }
-                }
+                apps[pkg] = obj.fields().apply { putAll(appOptions(obj)) }
             }
         }
         val templates = root.records(KEY_TEMPLATES).associate { obj ->

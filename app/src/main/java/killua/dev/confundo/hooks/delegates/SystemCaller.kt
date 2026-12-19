@@ -32,6 +32,11 @@ internal object SystemCaller {
         "com.android.mtp",
     )
 
+    /** 截屏与录屏系统组件豁免，避免开启系统应用拦截后破坏系统自身截屏/录屏 UI 与存储。 */
+    val SYSTEM_CAPTURE_EXEMPT_PACKAGES = SYSTEM_STORAGE_PACKAGES + setOf(
+        "com.android.systemui",
+    )
+
     data class SensorValueOverrides(
         val stepCount: Long?,
         val barometerHpa: Float?,
@@ -56,6 +61,9 @@ internal object SystemCaller {
         val blockAudioStateUser: Boolean,
         val blockAudioStateSystem: Boolean,
         val audioStateExceptions: Set<String>,
+        val blockScreenCaptureUser: Boolean,
+        val blockScreenCaptureSystem: Boolean,
+        val screenCaptureExceptions: Set<String>,
     )
 
     @Volatile
@@ -122,6 +130,15 @@ internal object SystemCaller {
         val audioEx = DisabledFieldsCodec.decode(
             runCatching { global.getString(FieldKeys.AUDIO_STATE_EXCEPTIONS, "") }.getOrDefault("")
         )
+        val blockScreenCaptureUser = runCatching {
+            global.getBoolean(FieldKeys.BLOCK_SCREEN_CAPTURE_USER, false)
+        }.getOrDefault(false)
+        val blockScreenCaptureSystem = runCatching {
+            global.getBoolean(FieldKeys.BLOCK_SCREEN_CAPTURE_SYSTEM, false)
+        }.getOrDefault(false)
+        val screenCaptureEx = DisabledFieldsCodec.decode(
+            runCatching { global.getString(FieldKeys.SCREEN_CAPTURE_EXCEPTIONS, "") }.getOrDefault("")
+        )
         return PrivacySnapshot(
             timestampMs = now,
             blockAlbumUser = blockAlbumUser,
@@ -139,6 +156,9 @@ internal object SystemCaller {
             blockAudioStateUser = blockAudioUser,
             blockAudioStateSystem = blockAudioSystem,
             audioStateExceptions = audioEx,
+            blockScreenCaptureUser = blockScreenCaptureUser,
+            blockScreenCaptureSystem = blockScreenCaptureSystem,
+            screenCaptureExceptions = screenCaptureEx,
         ).also { cachedPrivacy = it }
     }
 
@@ -294,6 +314,44 @@ internal object SystemCaller {
         if (pkg in snap.audioStateExceptions) return false
         val isSystem = isSystemPackage(pkg, Process.myUid() / 100_000)
         return if (isSystem) snap.blockAudioStateSystem else snap.blockAudioStateUser
+    }
+
+    fun PackageParam.isScreenCaptureBlockedForUid(uid: Int): Boolean {
+        if (uid % 100_000 < 10_000) return false
+        val snap = privacySnapshot()
+        if (!snap.blockScreenCaptureUser && !snap.blockScreenCaptureSystem) return false
+        val pkgs = resolvePackagesForUid(uid)
+        if (pkgs.isEmpty()) return false
+        if (pkgs.any {
+                it == BuildConfig.APPLICATION_ID ||
+                    it in SYSTEM_CAPTURE_EXEMPT_PACKAGES ||
+                    it in snap.screenCaptureExceptions
+            }
+        ) {
+            return false
+        }
+        val userId = uid / 100_000
+        val isSystem = pkgs.any { isSystemPackage(it, userId) }
+        return if (isSystem) snap.blockScreenCaptureSystem else snap.blockScreenCaptureUser
+    }
+
+    fun PackageParam.isScreenCaptureBlockedForPkg(
+        pkg: String,
+        userId: Int = Process.myUid() / 100_000,
+    ): Boolean {
+        if (pkg.isBlank() || pkg == BuildConfig.APPLICATION_ID || pkg in SYSTEM_CAPTURE_EXEMPT_PACKAGES) {
+            return false
+        }
+        val snap = privacySnapshot()
+        if (!snap.blockScreenCaptureUser && !snap.blockScreenCaptureSystem) return false
+        if (pkg in snap.screenCaptureExceptions) return false
+        val isSystem = isSystemPackage(pkg, userId)
+        return if (isSystem) snap.blockScreenCaptureSystem else snap.blockScreenCaptureUser
+    }
+
+    fun PackageParam.hasAnyScreenCaptureBlockEnabled(): Boolean {
+        val snap = privacySnapshot()
+        return snap.blockScreenCaptureUser || snap.blockScreenCaptureSystem
     }
 
     fun PackageParam.callerSensorOverridesForUid(uid: Int): SensorValueOverrides? {

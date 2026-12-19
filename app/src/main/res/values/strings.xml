@@ -294,6 +294,9 @@
     <string name="privacy_audio_state_title">通话与麦克风状态</string>
     <string name="privacy_block_audio_state_user">阻止用户应用探测通话与录音状态</string>
     <string name="privacy_block_audio_state_system">阻止系统应用探测通话与录音状态</string>
+    <string name="privacy_screen_capture_title">截屏与录屏</string>
+    <string name="privacy_block_screen_capture_user">阻止用户应用限制与感知截屏/录屏</string>
+    <string name="privacy_block_screen_capture_system">阻止系统应用限制与感知截屏/录屏</string>
     <string name="privacy_exceptions_title">例外</string>
     <string name="privacy_exceptions_empty">暂无例外应用</string>
     <string name="privacy_add_apps_title">添加应用</string>

@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
@@ -54,9 +55,24 @@ long long g_boot_offset_ms = 0;
 bool g_hide_vpn = false;
 bool g_hide_env_traces = false;
 std::atomic<bool> g_installed{false};
+std::atomic<bool> g_props_ready{false};
+std::atomic<bool> g_block_screen_capture{false};
+std::atomic<bool> g_prop_hooks_installed{false};
+std::atomic<bool> g_open_hooks_installed{false};
+std::atomic<bool> g_stat_hooks_installed{false};
+std::atomic<bool> g_inotify_hooks_installed{false};
 
+std::mutex g_config_mu;
 std::mutex g_cpu_dir_mu;
 std::unordered_set<DIR*> g_cpu_dirs;
+
+constexpr int kFastInotifyFdCap = 4096;
+std::atomic<int> g_inotify_fd_count{0};
+std::atomic<bool> g_fast_inotify_fds[kFastInotifyFdCap];
+std::mutex g_inotify_mu;
+std::unordered_set<int> g_overflow_inotify_fds;
+std::unordered_map<int, std::unordered_set<int>> g_fake_watches;
+std::atomic<int> g_next_fake_wd{0x20000000};
 
 thread_local bool tls_bypass = false;
 
@@ -112,6 +128,25 @@ const char* kSensitiveFragments[] = {
         "/magisk", "/kernelsu", "/apatch", "/lsposed", "/edxposed",
         "/xposedbridge", "/zygisk", "/shamiko", "/frida",
         "redfinger", "haimawan", "longene", "anbox", "nox_property", "qemu_pipe",
+};
+
+const char* kScreenCaptureTokens[] = {
+        "screenshot", "screen_shot", "screen-shot",
+        "screenrecord", "screen_record", "screen-record",
+        "screencap", "screen_capture", "screencapture",
+        "screen recording", "\xe6\x88\xaa\xe5\xb1\x8f", "\xe5\xbd\x95\xe5\xb1\x8f",
+};
+
+const char* kScreenCaptureProcTokens[] = {
+        "screenrecord", "scrcpy", "minicap", "screencap",
+        "systemui:screenshot", "screenrecorder",
+};
+
+const char* kScreenCaptureArtifactFragments[] = {
+        "/data/local/tmp/scrcpy",
+        "/data/local/tmp/minicap",
+        "/data/local/tmp/screenrecord",
+        "/tmp/scrcpy",
 };
 
 bool ContainsIgnoreCase(const std::string& haystack, const char* needle) {
@@ -172,10 +207,54 @@ bool IsReadOnlySystemPath(const char* raw_path) {
     return false;
 }
 
+const std::string* LookupScreenCaptureProp(const char* name) {
+    static const std::unordered_map<std::string, std::string> kCaptureProps = {
+            {"init.svc.screenrecord", "stopped"},
+            {"init.svc.wfdservice", "stopped"},
+            {"sys.screenrecord.running", "0"},
+            {"persist.sys.screenrecord", "0"},
+            {"sys.oplus.screenrecorder", "0"},
+            {"sys.miui.screenrecorder", "0"},
+            {"sys.screen_recording", "0"},
+            {"sys.display.wfd", "0"},
+    };
+    auto it = kCaptureProps.find(name);
+    return it == kCaptureProps.end() ? nullptr : &it->second;
+}
+
 const std::string* LookupProp(const char* name) {
     if (name == nullptr) return nullptr;
-    auto it = g_props.find(name);
-    return it == g_props.end() ? nullptr : &it->second;
+    if (g_props_ready.load(std::memory_order_acquire)) {
+        auto it = g_props.find(name);
+        if (it != g_props.end()) return &it->second;
+    }
+    if (g_block_screen_capture.load(std::memory_order_relaxed)) {
+        return LookupScreenCaptureProp(name);
+    }
+    return nullptr;
+}
+
+bool IsScreenCaptureText(const std::string& text) {
+    if (text.empty()) return false;
+    for (const char* tok : kScreenCaptureTokens) {
+        if (ContainsIgnoreCase(text, tok)) return true;
+    }
+    return false;
+}
+
+bool IsScreenCapturePath(const char* path) {
+    if (path == nullptr || *path == '\0') return false;
+    return IsScreenCaptureText(std::string(path));
+}
+
+bool IsOtherProcInfoPath(const char* path) {
+    if (path == nullptr || strncmp(path, "/proc/", 6) != 0) return false;
+    const char* p = path + 6;
+    if (!std::isdigit(static_cast<unsigned char>(*p))) return false;
+    char* end = nullptr;
+    long pid = std::strtol(p, &end, 10);
+    if (end == p || *end != '/' || pid <= 0 || pid == getpid()) return false;
+    return strcmp(end, "/cmdline") == 0 || strcmp(end, "/comm") == 0;
 }
 
 bool IsVpnInterface(const char* name) {
@@ -640,10 +719,32 @@ bool IsVpnProcPath(const char* path) {
            strcmp(tail, "dev") == 0 || strcmp(tail, "if_inet6") == 0;
 }
 
+bool IsScreenCaptureArtifactPath(const char* raw_path) {
+    if (raw_path == nullptr || *raw_path == '\0') return false;
+    std::string p(raw_path);
+    for (const char* frag : kScreenCaptureArtifactFragments) {
+        if (ContainsIgnoreCase(p, frag)) return true;
+    }
+    if (IsOtherProcInfoPath(raw_path)) {
+        std::string cmd = ReadRealFile(raw_path);
+        if (!cmd.empty()) {
+            for (const char* tok : kScreenCaptureProcTokens) {
+                if (ContainsIgnoreCase(cmd, tok)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 // 返回值：>= 0 表示返回重定向 fd；-1 表示放行原始调用；-2 表示拦截敏感路径并设置 ENOENT。
 int HandleSpoofedPath(const char* pathname, int flags) {
     if (tls_bypass || pathname == nullptr) return -1;
     if (g_hide_env_traces && IsSensitiveEnvPath(pathname)) {
+        errno = ENOENT;
+        return -2;
+    }
+    if (g_block_screen_capture.load(std::memory_order_relaxed) &&
+        IsScreenCaptureArtifactPath(pathname)) {
         errno = ENOENT;
         return -2;
     }
@@ -733,9 +834,19 @@ using StatFn = int (*)(const char*, struct stat*);
 StatFn orig_stat = nullptr;
 StatFn orig_lstat = nullptr;
 
+bool ShouldHideStatOrAccessPath(const char* path) {
+    if (tls_bypass || path == nullptr) return false;
+    if (g_hide_env_traces && IsSensitiveEnvPath(path)) return true;
+    if (g_block_screen_capture.load(std::memory_order_relaxed) &&
+        IsScreenCaptureArtifactPath(path)) {
+        return true;
+    }
+    return false;
+}
+
 int MyStat(const char* path, struct stat* sb) {
     SHADOWHOOK_STACK_SCOPE();
-    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+    if (ShouldHideStatOrAccessPath(path)) {
         errno = ENOENT;
         return -1;
     }
@@ -744,7 +855,7 @@ int MyStat(const char* path, struct stat* sb) {
 
 int MyLstat(const char* path, struct stat* sb) {
     SHADOWHOOK_STACK_SCOPE();
-    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+    if (ShouldHideStatOrAccessPath(path)) {
         errno = ENOENT;
         return -1;
     }
@@ -757,7 +868,7 @@ FstatatFn orig_fstatat64 = nullptr;
 
 int MyFstatat(int dirfd, const char* path, struct stat* sb, int flag) {
     SHADOWHOOK_STACK_SCOPE();
-    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+    if (ShouldHideStatOrAccessPath(path)) {
         errno = ENOENT;
         return -1;
     }
@@ -766,7 +877,7 @@ int MyFstatat(int dirfd, const char* path, struct stat* sb, int flag) {
 
 int MyFstatat64(int dirfd, const char* path, struct stat* sb, int flag) {
     SHADOWHOOK_STACK_SCOPE();
-    if (!tls_bypass && g_hide_env_traces && IsSensitiveEnvPath(path)) {
+    if (ShouldHideStatOrAccessPath(path)) {
         errno = ENOENT;
         return -1;
     }
@@ -778,15 +889,13 @@ AccessFn orig_access = nullptr;
 
 int MyAccess(const char* path, int mode) {
     SHADOWHOOK_STACK_SCOPE();
-    if (!tls_bypass && g_hide_env_traces) {
-        if (IsSensitiveEnvPath(path)) {
-            errno = ENOENT;
-            return -1;
-        }
-        if ((mode & W_OK) != 0 && IsReadOnlySystemPath(path)) {
-            errno = EROFS;
-            return -1;
-        }
+    if (ShouldHideStatOrAccessPath(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (!tls_bypass && g_hide_env_traces && (mode & W_OK) != 0 && IsReadOnlySystemPath(path)) {
+        errno = EROFS;
+        return -1;
     }
     return orig_access != nullptr ? orig_access(path, mode) : -1;
 }
@@ -796,17 +905,172 @@ FaccessatFn orig_faccessat = nullptr;
 
 int MyFaccessat(int dirfd, const char* path, int mode, int flags) {
     SHADOWHOOK_STACK_SCOPE();
-    if (!tls_bypass && g_hide_env_traces) {
-        if (IsSensitiveEnvPath(path)) {
-            errno = ENOENT;
-            return -1;
+    if (ShouldHideStatOrAccessPath(path)) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (!tls_bypass && g_hide_env_traces && (mode & W_OK) != 0 && IsReadOnlySystemPath(path)) {
+        errno = EROFS;
+        return -1;
+    }
+    return orig_faccessat != nullptr ? orig_faccessat(dirfd, path, mode, flags) : -1;
+}
+
+// ---- inotify / read / close（Native 截屏与录屏目录监听屏蔽） ---------------
+void TrackInotifyFd(int fd) {
+    if (fd < 0) return;
+    if (fd < kFastInotifyFdCap) {
+        if (!g_fast_inotify_fds[fd].exchange(true, std::memory_order_relaxed)) {
+            g_inotify_fd_count.fetch_add(1, std::memory_order_relaxed);
         }
-        if ((mode & W_OK) != 0 && IsReadOnlySystemPath(path)) {
-            errno = EROFS;
+        return;
+    }
+    std::lock_guard<std::mutex> lk(g_inotify_mu);
+    if (g_overflow_inotify_fds.insert(fd).second) {
+        g_inotify_fd_count.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+bool IsTrackedInotifyFd(int fd) {
+    if (fd < 0 || g_inotify_fd_count.load(std::memory_order_relaxed) == 0) return false;
+    if (fd < kFastInotifyFdCap) {
+        return g_fast_inotify_fds[fd].load(std::memory_order_relaxed);
+    }
+    std::lock_guard<std::mutex> lk(g_inotify_mu);
+    return g_overflow_inotify_fds.find(fd) != g_overflow_inotify_fds.end();
+}
+
+void UntrackInotifyFd(int fd) {
+    if (fd < 0 || g_inotify_fd_count.load(std::memory_order_relaxed) == 0) return;
+    if (fd < kFastInotifyFdCap) {
+        if (!g_fast_inotify_fds[fd].load(std::memory_order_relaxed)) return;
+        if (g_fast_inotify_fds[fd].exchange(false, std::memory_order_relaxed)) {
+            g_inotify_fd_count.fetch_sub(1, std::memory_order_relaxed);
+        }
+        std::lock_guard<std::mutex> lk(g_inotify_mu);
+        g_fake_watches.erase(fd);
+        return;
+    }
+    std::lock_guard<std::mutex> lk(g_inotify_mu);
+    if (g_overflow_inotify_fds.erase(fd) > 0) {
+        g_inotify_fd_count.fetch_sub(1, std::memory_order_relaxed);
+    }
+    g_fake_watches.erase(fd);
+}
+
+using InotifyInitFn = int (*)();
+using InotifyInit1Fn = int (*)(int);
+using InotifyAddWatchFn = int (*)(int, const char*, uint32_t);
+using InotifyRmWatchFn = int (*)(int, int);
+using ReadFn = ssize_t (*)(int, void*, size_t);
+using CloseFn = int (*)(int);
+
+InotifyInitFn orig_inotify_init = nullptr;
+InotifyInit1Fn orig_inotify_init1 = nullptr;
+InotifyAddWatchFn orig_inotify_add_watch = nullptr;
+InotifyRmWatchFn orig_inotify_rm_watch = nullptr;
+ReadFn orig_read = nullptr;
+CloseFn orig_close = nullptr;
+
+int MyInotifyInit() {
+    SHADOWHOOK_STACK_SCOPE();
+    int fd = orig_inotify_init != nullptr ? orig_inotify_init() : -1;
+    if (fd >= 0) TrackInotifyFd(fd);
+    return fd;
+}
+
+int MyInotifyInit1(int flags) {
+    SHADOWHOOK_STACK_SCOPE();
+    int fd = orig_inotify_init1 != nullptr ? orig_inotify_init1(flags) : -1;
+    if (fd >= 0) TrackInotifyFd(fd);
+    return fd;
+}
+
+int MyInotifyAddWatch(int fd, const char* pathname, uint32_t mask) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (fd >= 0) TrackInotifyFd(fd);
+    if (g_block_screen_capture.load(std::memory_order_relaxed) && IsScreenCapturePath(pathname)) {
+        int fake_wd = g_next_fake_wd.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lk(g_inotify_mu);
+        g_fake_watches[fd].insert(fake_wd);
+        return fake_wd;
+    }
+    return orig_inotify_add_watch != nullptr ? orig_inotify_add_watch(fd, pathname, mask) : -1;
+}
+
+int MyInotifyRmWatch(int fd, int wd) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (wd >= 0x20000000) {
+        std::lock_guard<std::mutex> lk(g_inotify_mu);
+        auto it = g_fake_watches.find(fd);
+        if (it != g_fake_watches.end() && it->second.erase(wd) > 0) {
+            return 0;
+        }
+    }
+    return orig_inotify_rm_watch != nullptr ? orig_inotify_rm_watch(fd, wd) : -1;
+}
+
+ssize_t ReadFilteredInotify(int fd, void* buf, size_t count) {
+    if (buf == nullptr || count == 0) {
+        return orig_read != nullptr ? orig_read(fd, buf, count) : -1;
+    }
+    while (true) {
+        ssize_t n = orig_read != nullptr ? orig_read(fd, buf, count) : -1;
+        if (n <= 0) return n;
+
+        auto* bytes = static_cast<char*>(buf);
+        size_t read_off = 0;
+        size_t write_off = 0;
+        while (read_off + sizeof(struct inotify_event) <= static_cast<size_t>(n)) {
+            struct inotify_event ev;
+            memcpy(&ev, bytes + read_off, sizeof(ev));
+            size_t rec_len = sizeof(struct inotify_event) + ev.len;
+            if (read_off + rec_len > static_cast<size_t>(n)) {
+                size_t rem = static_cast<size_t>(n) - read_off;
+                if (write_off != read_off) memmove(bytes + write_off, bytes + read_off, rem);
+                write_off += rem;
+                break;
+            }
+            bool drop = false;
+            if (ev.len > 0) {
+                const char* name_ptr = bytes + read_off + sizeof(struct inotify_event);
+                size_t name_len = strnlen(name_ptr, ev.len);
+                if (IsScreenCaptureText(std::string(name_ptr, name_len))) {
+                    drop = true;
+                }
+            }
+            if (!drop) {
+                if (write_off != read_off) {
+                    memmove(bytes + write_off, bytes + read_off, rec_len);
+                }
+                write_off += rec_len;
+            }
+            read_off += rec_len;
+        }
+
+        if (write_off > 0) return static_cast<ssize_t>(write_off);
+
+        int fl = fcntl(fd, F_GETFL, 0);
+        if (fl >= 0 && (fl & O_NONBLOCK) != 0) {
+            errno = EAGAIN;
             return -1;
         }
     }
-    return orig_faccessat != nullptr ? orig_faccessat(dirfd, path, mode, flags) : -1;
+}
+
+ssize_t MyRead(int fd, void* buf, size_t count) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (tls_bypass || !g_block_screen_capture.load(std::memory_order_relaxed) ||
+        !IsTrackedInotifyFd(fd)) {
+        return orig_read != nullptr ? orig_read(fd, buf, count) : -1;
+    }
+    return ReadFilteredInotify(fd, buf, count);
+}
+
+int MyClose(int fd) {
+    SHADOWHOOK_STACK_SCOPE();
+    if (fd >= 0) UntrackInotifyFd(fd);
+    return orig_close != nullptr ? orig_close(fd) : -1;
 }
 
 // ---- opendir / readdir / closedir（过滤 /sys/devices/system/cpu/cpuN） ---
@@ -1064,7 +1328,9 @@ void HookSym(const char* lib, const char* sym, void* proxy, void** orig) {
     }
 }
 
-void InstallHooks() {
+void InstallPropHooks() {
+    bool expected = false;
+    if (!g_prop_hooks_installed.compare_exchange_strong(expected, true)) return;
     HookSym("libc.so", "__system_property_get",
             reinterpret_cast<void*>(MyPropertyGet),
             reinterpret_cast<void**>(&orig_property_get));
@@ -1074,9 +1340,11 @@ void InstallHooks() {
     HookSym("libc.so", "__system_property_read_callback",
             reinterpret_cast<void*>(MyPropReadCallback),
             reinterpret_cast<void**>(&orig_prop_read_cb));
-    HookSym("libc.so", "uname",
-            reinterpret_cast<void*>(MyUname),
-            reinterpret_cast<void**>(&orig_uname));
+}
+
+void InstallOpenHooks() {
+    bool expected = false;
+    if (!g_open_hooks_installed.compare_exchange_strong(expected, true)) return;
     HookSym("libc.so", "open",
             reinterpret_cast<void*>(MyOpen),
             reinterpret_cast<void**>(&orig_open));
@@ -1089,6 +1357,60 @@ void InstallHooks() {
     HookSym("libc.so", "openat64",
             reinterpret_cast<void*>(MyOpenat64),
             reinterpret_cast<void**>(&orig_openat64));
+}
+
+void InstallStatHooks() {
+    bool expected = false;
+    if (!g_stat_hooks_installed.compare_exchange_strong(expected, true)) return;
+    HookSym("libc.so", "stat",
+            reinterpret_cast<void*>(MyStat),
+            reinterpret_cast<void**>(&orig_stat));
+    HookSym("libc.so", "lstat",
+            reinterpret_cast<void*>(MyLstat),
+            reinterpret_cast<void**>(&orig_lstat));
+    HookSym("libc.so", "fstatat",
+            reinterpret_cast<void*>(MyFstatat),
+            reinterpret_cast<void**>(&orig_fstatat));
+    HookSym("libc.so", "fstatat64",
+            reinterpret_cast<void*>(MyFstatat64),
+            reinterpret_cast<void**>(&orig_fstatat64));
+    HookSym("libc.so", "access",
+            reinterpret_cast<void*>(MyAccess),
+            reinterpret_cast<void**>(&orig_access));
+    HookSym("libc.so", "faccessat",
+            reinterpret_cast<void*>(MyFaccessat),
+            reinterpret_cast<void**>(&orig_faccessat));
+}
+
+void InstallInotifyHooks() {
+    bool expected = false;
+    if (!g_inotify_hooks_installed.compare_exchange_strong(expected, true)) return;
+    HookSym("libc.so", "inotify_init",
+            reinterpret_cast<void*>(MyInotifyInit),
+            reinterpret_cast<void**>(&orig_inotify_init));
+    HookSym("libc.so", "inotify_init1",
+            reinterpret_cast<void*>(MyInotifyInit1),
+            reinterpret_cast<void**>(&orig_inotify_init1));
+    HookSym("libc.so", "inotify_add_watch",
+            reinterpret_cast<void*>(MyInotifyAddWatch),
+            reinterpret_cast<void**>(&orig_inotify_add_watch));
+    HookSym("libc.so", "inotify_rm_watch",
+            reinterpret_cast<void*>(MyInotifyRmWatch),
+            reinterpret_cast<void**>(&orig_inotify_rm_watch));
+    HookSym("libc.so", "read",
+            reinterpret_cast<void*>(MyRead),
+            reinterpret_cast<void**>(&orig_read));
+    HookSym("libc.so", "close",
+            reinterpret_cast<void*>(MyClose),
+            reinterpret_cast<void**>(&orig_close));
+}
+
+void InstallHooks() {
+    InstallPropHooks();
+    HookSym("libc.so", "uname",
+            reinterpret_cast<void*>(MyUname),
+            reinterpret_cast<void**>(&orig_uname));
+    InstallOpenHooks();
     HookSym("libc.so", "sysconf",
             reinterpret_cast<void*>(MySysconf),
             reinterpret_cast<void**>(&orig_sysconf));
@@ -1121,24 +1443,7 @@ void InstallHooks() {
     }
 
     if (g_hide_env_traces) {
-        HookSym("libc.so", "stat",
-                reinterpret_cast<void*>(MyStat),
-                reinterpret_cast<void**>(&orig_stat));
-        HookSym("libc.so", "lstat",
-                reinterpret_cast<void*>(MyLstat),
-                reinterpret_cast<void**>(&orig_lstat));
-        HookSym("libc.so", "fstatat",
-                reinterpret_cast<void*>(MyFstatat),
-                reinterpret_cast<void**>(&orig_fstatat));
-        HookSym("libc.so", "fstatat64",
-                reinterpret_cast<void*>(MyFstatat64),
-                reinterpret_cast<void**>(&orig_fstatat64));
-        HookSym("libc.so", "access",
-                reinterpret_cast<void*>(MyAccess),
-                reinterpret_cast<void**>(&orig_access));
-        HookSym("libc.so", "faccessat",
-                reinterpret_cast<void*>(MyFaccessat),
-                reinterpret_cast<void**>(&orig_faccessat));
+        InstallStatHooks();
     }
 
     if (g_boot_offset_ms != 0) {
@@ -1208,7 +1513,11 @@ Java_killua_dev_confundo_hooks_NativeBridge_nativeInstall(
         return JNI_TRUE;
     }
 
-    g_cache_dir = JStringToStd(env, cacheDir);
+    {
+        std::lock_guard<std::mutex> lk(g_config_mu);
+        std::string dir = JStringToStd(env, cacheDir);
+        if (!dir.empty()) g_cache_dir = std::move(dir);
+    }
     g_kernel = JStringToStd(env, kernel);
     g_kernel_version = JStringToStd(env, kernelVersion);
     g_cpu_cores = cpuCores > 0 ? cpuCores : 0;
@@ -1235,8 +1544,30 @@ Java_killua_dev_confundo_hooks_NativeBridge_nativeInstall(
         if (key != nullptr) env->DeleteLocalRef(key);
         if (value != nullptr) env->DeleteLocalRef(value);
     }
+    g_props_ready.store(true, std::memory_order_release);
 
     InstallHooks();
     LOGI("native install done, %zu props", g_props.size());
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_killua_dev_confundo_hooks_NativeBridge_nativeInstallScreenCaptureBlock(
+        JNIEnv* env, jclass /*clazz*/, jstring cacheDir, jboolean enabled) {
+    {
+        std::lock_guard<std::mutex> lk(g_config_mu);
+        if (g_cache_dir.empty()) {
+            std::string dir = JStringToStd(env, cacheDir);
+            if (!dir.empty()) g_cache_dir = std::move(dir);
+        }
+    }
+    g_block_screen_capture.store(enabled == JNI_TRUE, std::memory_order_release);
+    if (enabled == JNI_TRUE) {
+        InstallPropHooks();
+        InstallOpenHooks();
+        InstallStatHooks();
+        InstallInotifyHooks();
+        LOGI("native screen-capture block installed");
+    }
     return JNI_TRUE;
 }

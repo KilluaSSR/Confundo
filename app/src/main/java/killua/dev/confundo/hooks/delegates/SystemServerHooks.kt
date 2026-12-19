@@ -54,6 +54,7 @@ object SystemServerHooks : HookDelegate {
         hookAndroidId()
         with(GravityPrivacyHooks) { applySystem() }
         with(AlbumMetadataHooks) { applySystem() }
+        with(ScreenCapturePrivacyHooks) { applySystem() }
         val param = this
         whenServiceReady(SERVICE_CONNECTIVITY) { clazz -> with(param) { hookConnectivity(clazz) } }
         whenServiceReady(SERVICE_WIFI) { clazz -> with(param) { hookWifi(clazz) } }
@@ -198,7 +199,7 @@ object SystemServerHooks : HookDelegate {
 
     // ---- service class resolution ---------------------------------------
 
-    private fun PackageParam.whenServiceReady(name: String, install: (Class<*>) -> Unit) {
+    internal fun PackageParam.whenServiceReady(name: String, install: (Class<*>) -> Unit) {
         pendingServices[name] = install
         hookServiceRegistration()
         registeredBinder(name)?.let { attach(name, it.javaClass) }
@@ -550,6 +551,12 @@ object SystemServerHooks : HookDelegate {
                         val uid = android.os.Binder.getCallingUid()
                         if (with(param) { with(SystemCaller) { isAudioStateBlockedForUid(uid) } }) {
                             result = wrapListForReturnType(emptyList<Any>(), method.returnType)
+                        } else if (with(param) { with(SystemCaller) { isScreenCaptureBlockedForUid(uid) } }) {
+                            val list = result as? List<*> ?: return@afterHook
+                            val filtered = ScreenCapturePrivacyHooks.filterRemoteSubmixRecordings(list)
+                            if (filtered.size != list.size) {
+                                result = wrapListForReturnType(filtered, method.returnType)
+                            }
                         }
                     }
                 }

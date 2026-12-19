@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -352,6 +353,56 @@ class AudioStateExceptionsEntry @Inject constructor(
         onClick = {
             navigator.navigate(
                 GeneratedRoutes.privacyExceptionsPage(PrivacyFeature.AUDIO_STATE.id),
+            )
+        },
+    )
+}
+
+@SpiImpl
+class ScreenCaptureUserSwitchEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_screen_capture_title)
+    override val order = 50
+    override fun model() = SettingsItemModel.Switch(
+        definition = ConfundoSettings.blockScreenCaptureUser,
+        title = context.getString(R.string.privacy_block_screen_capture_user),
+        icon = Icons.Rounded.VideocamOff,
+        accent = SettingsAccent.Primary,
+    )
+}
+
+@SpiImpl
+class ScreenCaptureSystemSwitchEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_screen_capture_title)
+    override val order = 51
+    override fun model() = SettingsItemModel.Switch(
+        definition = ConfundoSettings.blockScreenCaptureSystem,
+        title = context.getString(R.string.privacy_block_screen_capture_system),
+        icon = Icons.Rounded.VideocamOff,
+        accent = SettingsAccent.Tertiary,
+    )
+}
+
+@SpiImpl
+class ScreenCaptureExceptionsEntry @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val navigator: Navigator,
+) : SettingsEntry {
+    override val screen = OTHER_PRIVACY_SCREEN
+    override val group: String = context.getString(R.string.privacy_screen_capture_title)
+    override val order = 52
+    override fun model() = SettingsItemModel.Navigation(
+        title = context.getString(R.string.privacy_exceptions_title),
+        icon = Icons.Rounded.Apps,
+        accent = SettingsAccent.Secondary,
+        onClick = {
+            navigator.navigate(
+                GeneratedRoutes.privacyExceptionsPage(PrivacyFeature.SCREEN_CAPTURE.id),
             )
         },
     )

@@ -30,6 +30,9 @@ object FieldKeys {
     const val BLOCK_AUDIO_STATE_USER = "_block_audio_state_user"
     const val BLOCK_AUDIO_STATE_SYSTEM = "_block_audio_state_system"
     const val AUDIO_STATE_EXCEPTIONS = "_audio_state_exceptions"
+    const val BLOCK_SCREEN_CAPTURE_USER = "_block_screen_capture_user"
+    const val BLOCK_SCREEN_CAPTURE_SYSTEM = "_block_screen_capture_system"
+    const val SCREEN_CAPTURE_EXCEPTIONS = "_screen_capture_exceptions"
 
     const val DEVICE_ID = "device_id"
     const val ANDROID_ID = "android_id"

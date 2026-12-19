@@ -26,4 +26,10 @@ object NativeBridge {
         hideVpn: Boolean,
         hideEnvTraces: Boolean,
     ): Boolean
+
+    @JvmStatic
+    external fun nativeInstallScreenCaptureBlock(
+        cacheDir: String,
+        enabled: Boolean,
+    ): Boolean
 }

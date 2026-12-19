@@ -23,6 +23,7 @@ import killua.dev.confundo.hooks.delegates.NetworkHooks
 import killua.dev.confundo.hooks.delegates.OaidHooks
 import killua.dev.confundo.hooks.delegates.OpenGLHooks
 import killua.dev.confundo.hooks.delegates.PhoneProcessHooks
+import killua.dev.confundo.hooks.delegates.ScreenCapturePrivacyHooks
 import killua.dev.confundo.hooks.delegates.SensorHooks
 import killua.dev.confundo.hooks.delegates.SettingsHooks
 import killua.dev.confundo.hooks.delegates.SystemHooks
@@ -74,6 +75,7 @@ object HookEntry : IYukiHookXposedInit {
                 with(GravityPrivacyHooks) { applyInApp(pkg) }
                 with(AlbumMetadataHooks) { applyInApp(pkg) }
                 with(WirelessAndPeripheralHooks) { applyAudioStateInApp(pkg) }
+                with(ScreenCapturePrivacyHooks) { applyInApp(pkg) }
             }.onFailure { YLog.error("Privacy in-app fallback failed", it) }
 
             val enabled = runCatching {

@@ -60,6 +60,8 @@ object SettingsBindings {
         ConfundoSettings.blockLightSensorSystem to FieldKeys.BLOCK_LIGHT_SENSOR_SYSTEM,
         ConfundoSettings.blockAudioStateUser to FieldKeys.BLOCK_AUDIO_STATE_USER,
         ConfundoSettings.blockAudioStateSystem to FieldKeys.BLOCK_AUDIO_STATE_SYSTEM,
+        ConfundoSettings.blockScreenCaptureUser to FieldKeys.BLOCK_SCREEN_CAPTURE_USER,
+        ConfundoSettings.blockScreenCaptureSystem to FieldKeys.BLOCK_SCREEN_CAPTURE_SYSTEM,
         ConfundoSettings.randomizeActivationTime to FieldKeys.RANDOMIZE_ACTIVATION_TIME,
         ConfundoSettings.randomizeBootTime to FieldKeys.RANDOMIZE_BOOT_TIME,
     )
