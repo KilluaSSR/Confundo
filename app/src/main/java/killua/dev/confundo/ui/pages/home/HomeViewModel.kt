@@ -1,11 +1,12 @@
 package killua.dev.confundo.ui.pages.home
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import killua.dev.arsenal.appmanager.AppListState
+import killua.dev.arsenal.appmanager.SelectionState
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import killua.dev.arsenal.core.mvvm.BaseViewModel
 import killua.dev.arsenal.core.mvvm.UiEffect
 import killua.dev.arsenal.core.mvvm.UiIntent
@@ -15,54 +16,39 @@ import killua.dev.arsenal.navigation.Navigator
 import killua.dev.arsenal.navigation.generated.GeneratedRoutes
 import killua.dev.confundo.R
 import killua.dev.confundo.data.ConfigRepository
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import javax.inject.Inject
-
-data class AppListItem(
-    val packageName: String,
-    val appName: String,
-    val isSystemApp: Boolean,
-    val isSpoofingEnabled: Boolean,
-)
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.runningFold
 
 enum class HomePhase { Loading, Ready }
 
-/** 按伪装启用状态筛选。 */
-enum class AppStatusFilter { All, Enabled, Disabled }
-
-/** 列表排序方式。 */
-enum class AppSortOrder { NameAsc, NameDesc, EnabledFirst }
-
 data class HomeUiState(
     val phase: HomePhase = HomePhase.Loading,
-    val apps: List<AppListItem> = emptyList(),
-    val visibleApps: List<AppListItem> = emptyList(),
+    val appList: AppListState<AppListItem> = AppListState(),
     val showSystemApps: Boolean = false,
     val isRefreshing: Boolean = false,
     val searchQuery: String = "",
     val statusFilter: AppStatusFilter = AppStatusFilter.All,
     val sortOrder: AppSortOrder = AppSortOrder.NameAsc,
-    val selectedPkgs: Set<String> = emptySet(),
+    val selection: SelectionState<String> = SelectionState(),
 ) : UiState {
-    val allVisibleSelected: Boolean
-        get() = visibleApps.isNotEmpty() && visibleApps.all { it.packageName in selectedPkgs }
+    val visibleApps get() = appList.visibleApps
+    val visiblePackages get() = visibleApps.map { it.packageName }
+    val allVisibleSelected get() = selection.active && selection.allVisibleSelected(visiblePackages)
+    internal val filter get() = FilterApps(searchQuery, showSystemApps, statusFilter, sortOrder)
 }
 
-private data class VisibleKey(
-    val apps: List<AppListItem>,
-    val showSystemApps: Boolean,
-    val searchQuery: String,
-    val statusFilter: AppStatusFilter,
-    val sortOrder: AppSortOrder,
-)
+private sealed interface CatalogChange {
+    data class Installed(val apps: List<AppListItem>) : CatalogChange
+    data class Enabled(val values: Map<String, Boolean>) : CatalogChange
+}
 
 sealed interface HomeIntent : UiIntent {
-    data object Load : HomeIntent
     data object Refresh : HomeIntent
     data object ToggleSystemApps : HomeIntent
     data object ApplyToAll : HomeIntent
@@ -84,6 +70,8 @@ sealed interface HomeEffect : UiEffect
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    private val catalog: ConfundoAppCatalog,
+    dispatchers: DispatcherProvider,
     private val repository: ConfigRepository,
     private val navigator: Navigator,
     private val overlay: OverlayController,
@@ -91,19 +79,51 @@ class HomeViewModel @Inject constructor(
 ) : BaseViewModel<HomeUiState, HomeIntent, HomeEffect>(HomeUiState()) {
 
     init {
-        observeEnabledChanges()
-        observeVisibleApps()
+        catalog.loadFailures.launchInScope { notify(context.getString(R.string.home_load_failed)) }
+        // Serialize full scans and partial invalidations so a slow scan cannot overwrite a newer edit.
+        val changes: Flow<CatalogChange> = merge(
+            catalog.apps.map { CatalogChange.Installed(it) },
+            repository.enabledChanges().map { CatalogChange.Enabled(it) },
+        )
+        val apps = changes.runningFold<CatalogChange, List<AppListItem>?>(null) { previous, change ->
+            when (change) {
+                is CatalogChange.Installed -> {
+                    val enabled = repository.enabledStates(change.apps.map { it.packageName })
+                    setState { if (isRefreshing) copy(isRefreshing = false) else this }
+                    change.apps.map { it.copy(isSpoofingEnabled = enabled[it.packageName] == true) }
+                }
+                is CatalogChange.Enabled -> previous?.map { app ->
+                    val enabled = change.values[app.packageName]
+                    if (enabled == null) app else app.copy(isSpoofingEnabled = enabled)
+                }
+            }
+        }.filterNotNull()
+        combine(apps, uiState.map { it.filter }.distinctUntilChanged()) { items, filter ->
+            filter to filter(items)
+        }.flowOn(dispatchers.default).launchInScope { (filter, list) ->
+            setState {
+                if (this.filter != filter) this else copy(
+                    phase = HomePhase.Ready,
+                    appList = list,
+                    selection = list.reconcile(selection, appList) { it.packageName },
+                )
+            }
+        }
     }
 
     override suspend fun handleIntent(intent: HomeIntent) {
         when (intent) {
-            HomeIntent.Load -> load(force = false)
-            HomeIntent.Refresh -> load(force = true)
+            HomeIntent.Refresh -> {
+                setState { copy(isRefreshing = true) }
+                catalog.refresh()
+            }
             HomeIntent.ToggleSystemApps -> toggleSystemApps()
             HomeIntent.ApplyToAll -> applyToAll()
-            is HomeIntent.ToggleSelect -> toggleSelect(intent.pkg)
-            HomeIntent.ClearSelection -> setState { copy(selectedPkgs = emptySet()) }
-            HomeIntent.ToggleSelectAllVisible -> toggleSelectAllVisible()
+            is HomeIntent.ToggleSelect -> setState { copy(selection = selection.toggle(intent.pkg)) }
+            HomeIntent.ClearSelection -> setState { copy(selection = selection.clear()) }
+            HomeIntent.ToggleSelectAllVisible -> setState {
+                copy(selection = selection.toggleAllVisible(visiblePackages))
+            }
             is HomeIntent.BatchSetEnabled -> batchSetEnabled(intent.enabled)
             is HomeIntent.BatchSetNativeHook -> batchSetNativeHook(intent.enabled)
             is HomeIntent.BatchSetAutoReset -> batchSetAutoReset(intent.autoReset)
@@ -116,106 +136,8 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    override fun onIntentError(intent: HomeIntent, throwable: Throwable) {
-        if (intent == HomeIntent.Load || intent == HomeIntent.Refresh) {
-            setState { copy(phase = HomePhase.Ready, isRefreshing = false) }
-            notify(context.getString(R.string.home_load_failed))
-        }
-    }
-
     private fun notify(message: String) {
         overlay.snackbar(message)
-    }
-
-    private fun observeEnabledChanges() = viewModelScope.launch(Dispatchers.IO) {
-        repository.enabledChanges().collect { changes ->
-            setState {
-                copy(apps = apps.map {
-                    val enabled = changes[it.packageName]
-                    if (enabled != null && enabled != it.isSpoofingEnabled) it.copy(isSpoofingEnabled = enabled) else it
-                })
-            }
-        }
-    }
-
-    private fun observeVisibleApps() = viewModelScope.launch(Dispatchers.IO) {
-        uiState
-            .map { VisibleKey(it.apps, it.showSystemApps, it.searchQuery, it.statusFilter, it.sortOrder) }
-            .distinctUntilChanged()
-            .collectLatest { key ->
-                val visible = filterAndSort(key)
-                setState { copy(visibleApps = visible) }
-            }
-    }
-
-    private suspend fun load(force: Boolean) {
-        val current = currentState
-        if (!force && current.apps.isNotEmpty()) return
-        if (force) setState { copy(isRefreshing = true) }
-        else setState { copy(phase = HomePhase.Loading) }
-
-        val apps = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-            val base = packages
-                .filter { it.packageName != context.packageName }
-                .map { appInfo ->
-                    AppListItem(
-                        packageName = appInfo.packageName,
-                        appName = runCatching { pm.getApplicationLabel(appInfo).toString() }
-                            .getOrDefault(appInfo.packageName),
-                        isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
-                                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
-                        isSpoofingEnabled = false,
-                    )
-                }
-            val enabled = repository.enabledStates(base.map { it.packageName })
-            base.map { it.copy(isSpoofingEnabled = enabled[it.packageName] == true) }
-        }
-
-        val cur = currentState
-        val initialVisible = withContext(Dispatchers.Default) {
-            filterAndSort(
-                VisibleKey(apps, cur.showSystemApps, cur.searchQuery, cur.statusFilter, cur.sortOrder)
-            )
-        }
-        setState {
-            copy(
-                phase = HomePhase.Ready,
-                apps = apps,
-                visibleApps = initialVisible,
-                isRefreshing = false,
-            )
-        }
-
-    }
-
-    private fun filterAndSort(key: VisibleKey): List<AppListItem> {
-        val query = key.searchQuery.trim()
-        return key.apps.asSequence()
-            .filter { !it.isSystemApp || key.showSystemApps }
-            .filter {
-                when (key.statusFilter) {
-                    AppStatusFilter.All -> true
-                    AppStatusFilter.Enabled -> it.isSpoofingEnabled
-                    AppStatusFilter.Disabled -> !it.isSpoofingEnabled
-                }
-            }
-            .filter {
-                query.isEmpty() ||
-                    it.appName.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
-            }
-            .sortedWith(
-                when (key.sortOrder) {
-                    AppSortOrder.NameAsc -> compareBy { it.appName.lowercase() }
-                    AppSortOrder.NameDesc -> compareByDescending { it.appName.lowercase() }
-                    AppSortOrder.EnabledFirst ->
-                        compareByDescending<AppListItem> { it.isSpoofingEnabled }
-                            .thenBy { it.appName.lowercase() }
-                }
-            )
-            .toList()
     }
 
     private fun toggleSystemApps() {
@@ -224,7 +146,7 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun applyToAll() {
         val current = currentState
-        val scopeApps = current.apps.filter { app ->
+        val scopeApps = current.appList.apps.filter { app ->
             !app.isSystemApp || current.showSystemApps
         }
         repository.batch {
@@ -239,30 +161,17 @@ class HomeViewModel @Inject constructor(
         notify(context.getString(R.string.apply_all_done))
     }
 
-    private fun toggleSelect(pkg: String) {
-        setState {
-            copy(selectedPkgs = if (pkg in selectedPkgs) selectedPkgs - pkg else selectedPkgs + pkg)
-        }
-    }
-
-    private fun toggleSelectAllVisible() {
-        val all = currentState.visibleApps.map { it.packageName }
-        setState {
-            copy(selectedPkgs = if (all.isNotEmpty() && all.all { it in selectedPkgs }) emptySet() else all.toSet())
-        }
-    }
-
     private suspend fun batchSetEnabled(enabled: Boolean) {
-        val pkgs = currentState.selectedPkgs.toList()
-        setState { copy(selectedPkgs = emptySet()) }
+        val pkgs = currentState.selection.snapshot()
+        setState { copy(selection = selection.clear()) }
         repository.batch { pkgs.forEach { repository.setEnabled(it, enabled) } }
         val res = if (enabled) R.string.feedback_enabled_done else R.string.feedback_disabled_done
         notify(context.getString(res, pkgs.size))
     }
 
     private suspend fun batchSetNativeHook(enabled: Boolean) {
-        val pkgs = currentState.selectedPkgs.toList()
-        setState { copy(selectedPkgs = emptySet()) }
+        val pkgs = currentState.selection.snapshot()
+        setState { copy(selection = selection.clear()) }
         repository.batch {
             pkgs.forEach { pkg ->
                 if (enabled) repository.setEnabled(pkg, true)
@@ -274,16 +183,16 @@ class HomeViewModel @Inject constructor(
     }
 
     private suspend fun batchSetAutoReset(autoReset: Boolean) {
-        val pkgs = currentState.selectedPkgs.toList()
-        setState { copy(selectedPkgs = emptySet()) }
+        val pkgs = currentState.selection.snapshot()
+        setState { copy(selection = selection.clear()) }
         repository.batch { pkgs.forEach { repository.setAutoReset(it, autoReset) } }
         val res = if (autoReset) R.string.feedback_reset_on_done else R.string.feedback_reset_off_done
         notify(context.getString(res, pkgs.size))
     }
 
     private suspend fun applyTemplate(templateId: String) {
-        val pkgs = currentState.selectedPkgs.toList()
-        setState { copy(selectedPkgs = emptySet()) }
+        val pkgs = currentState.selection.snapshot()
+        setState { copy(selection = selection.clear()) }
         repository.batch { pkgs.forEach { repository.applyTemplate(it, templateId) } }
         notify(context.getString(R.string.feedback_apply_template_done, pkgs.size))
     }

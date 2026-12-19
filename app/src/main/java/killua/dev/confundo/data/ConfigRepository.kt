@@ -1,12 +1,14 @@
 package killua.dev.confundo.data
 
 import android.content.Context
-import android.content.pm.PackageManager
+import killua.dev.arsenal.utils.packages.queryInstalledApplications
 import com.highcapable.yukihookapi.hook.factory.prefs
 import dagger.hilt.android.qualifiers.ApplicationContext
+import killua.dev.arsenal.appmanager.auto.SkipReason
+import killua.dev.arsenal.appmanager.auto.skipNewApp
 import killua.dev.arsenal.data.settings.SettingsStore
 import killua.dev.confundo.ui.pages.home.FieldKeys
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.ensureActive
@@ -27,6 +29,7 @@ import kotlin.coroutines.coroutineContext
 
 @Singleton
 class ConfigRepository @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     @param:ApplicationContext private val context: Context,
     private val settingsStore: SettingsStore,
 ) {
@@ -86,7 +89,7 @@ class ConfigRepository @Inject constructor(
     suspend fun batch(block: suspend () -> Unit) {
         val batch = Batch()
         try {
-            withContext(Dispatchers.IO + batch) { block() }
+            withContext(dispatchers.io + batch) { block() }
         } finally {
             if (batch.names.isNotEmpty()) invalidations.emit(batch.names)
         }
@@ -158,12 +161,12 @@ class ConfigRepository @Inject constructor(
             .mapNotNull { changed ->
                 if (pkg in changed || FieldKeys.GLOBAL_PREFS in changed) readAppConfig(pkg) else null
             }
-            .flowOn(Dispatchers.IO)
+            .flowOn(dispatchers.io)
 
     suspend fun getAppConfig(pkg: String): AppConfig =
-        withContext(Dispatchers.IO) { readAppConfig(pkg) }
+        withContext(dispatchers.io) { readAppConfig(pkg) }
 
-    suspend fun isEnabled(pkg: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isEnabled(pkg: String): Boolean = withContext(dispatchers.io) {
         runCatching { context.prefs(pkg).getBoolean(FieldKeys.ENABLED, false) }.getOrDefault(false)
     }
 
@@ -173,10 +176,10 @@ class ConfigRepository @Inject constructor(
                 it == TEMPLATES_PREFS || it == FieldKeys.GLOBAL_PREFS || it.startsWith(TEMPLATE_PREFIX)
             }
             if (packages.isEmpty()) null else enabledStates(packages)
-        }.flowOn(Dispatchers.IO)
+        }.flowOn(dispatchers.io)
 
     suspend fun enabledStates(pkgs: List<String>): Map<String, Boolean> =
-        withContext(Dispatchers.IO) {
+        withContext(dispatchers.io) {
             pkgs.associateWith { pkg ->
                 runCatching { context.prefs(pkg).getBoolean(FieldKeys.ENABLED, false) }
                     .getOrDefault(false)
@@ -209,7 +212,7 @@ class ConfigRepository @Inject constructor(
     }.getOrDefault(false)
 
     /** 写入全局 Native Hook 总开关。被 Hook 进程在下次加载目标 App 时读取，实时生效。 */
-    suspend fun setNativeHookEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun setNativeHookEnabled(enabled: Boolean) = withContext(dispatchers.io) {
         writeMutex.withLock {
             context.prefs(FieldKeys.GLOBAL_PREFS)
                 .edit { putBoolean(FieldKeys.NATIVE_HOOK_ENABLED, enabled) }
@@ -218,7 +221,7 @@ class ConfigRepository @Inject constructor(
     }
 
     /** 同步全局时间字段开关到跨进程 SP，并通知 UI 重新计算有效字段状态。 */
-    suspend fun syncGlobalTimeSetting(spKey: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun syncGlobalTimeSetting(spKey: String, enabled: Boolean) = withContext(dispatchers.io) {
         writeMutex.withLock {
             context.prefs(FieldKeys.GLOBAL_PREFS)
                 .edit { putBoolean(spKey, enabled) }
@@ -234,7 +237,7 @@ class ConfigRepository @Inject constructor(
     }
 
     suspend fun getPrivacyExceptions(feature: PrivacyFeature): Set<String> =
-        withContext(Dispatchers.IO) { readPrivacyExceptionsInternal(feature) }
+        withContext(dispatchers.io) { readPrivacyExceptionsInternal(feature) }
 
     fun privacyExceptionsFlow(feature: PrivacyFeature): Flow<Set<String>> =
         invalidations
@@ -242,10 +245,10 @@ class ConfigRepository @Inject constructor(
             .mapNotNull { changed ->
                 if (FieldKeys.GLOBAL_PREFS in changed) readPrivacyExceptionsInternal(feature) else null
             }
-            .flowOn(Dispatchers.IO)
+            .flowOn(dispatchers.io)
 
     suspend fun setPrivacyExceptions(feature: PrivacyFeature, pkgs: Set<String>) =
-        withContext(Dispatchers.IO) {
+        withContext(dispatchers.io) {
             writeMutex.withLock {
                 val encoded = DisabledFieldsCodec.encode(pkgs)
                 context.prefs(FieldKeys.GLOBAL_PREFS).edit {
@@ -347,6 +350,8 @@ class ConfigRepository @Inject constructor(
     /** 一键应用（针对未启用应用）：启用并随机填充所有非 [FieldState.Disabled] 的字段。 */
     suspend fun applyRandom(pkg: String, autoReset: Boolean, newApp: Boolean = false) {
         write(pkg) {
+            // A delayed install event or retry must not replace a user's explicit configuration.
+            if (newApp && context.prefs(pkg).all().isNotEmpty()) skipNewApp(SkipReason.ALREADY_CONFIGURED)
             val (allowActivation, allowBoot) = globalTimeFlags()
             val disabledSet = readDisabledSet(pkg)
             val values = randomFields(allowActivation, allowBoot)
@@ -372,7 +377,7 @@ class ConfigRepository @Inject constructor(
      */
     suspend fun fillUnsetFields(pkg: String): Boolean {
         var filled = false
-        withContext(Dispatchers.IO) {
+        withContext(dispatchers.io) {
             writeMutex.withLock {
                 val cfg = readAppConfig(pkg)
                 val unsetKeys = cfg.fieldStates.filterValues { it is FieldState.Unset }.keys
@@ -394,10 +399,10 @@ class ConfigRepository @Inject constructor(
         return filled
     }
 
-    suspend fun packagesWithFieldData(exclude: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun packagesWithFieldData(exclude: String): List<String> = withContext(dispatchers.io) {
         val pm = context.packageManager
         val pkgs = runCatching {
-            pm.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
+            queryInstalledApplications(pm).map { it.packageName }
         }.getOrDefault(emptyList())
             .filter { it != context.packageName && it != exclude }
 
@@ -458,10 +463,10 @@ class ConfigRepository @Inject constructor(
     }
 
     /** 清空所有 App 的某个字段值（移除键值回到 Unset）。 */
-    suspend fun clearFieldForAll(key: String) = withContext(Dispatchers.IO) {
+    suspend fun clearFieldForAll(key: String) = withContext(dispatchers.io) {
         val pm = context.packageManager
         val pkgs = runCatching {
-            pm.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
+            queryInstalledApplications(pm).map { it.packageName }
         }.getOrDefault(emptyList()).filter { it != context.packageName }
 
         pkgs.forEach { pkg ->
@@ -476,8 +481,8 @@ class ConfigRepository @Inject constructor(
     }
 
     /** 当前设备已安装的包名集合（用于恢复时判断某个应用是否仍然存在）。 */
-    suspend fun installedPackages(): Set<String> = withContext(Dispatchers.IO) {
-        context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+    suspend fun installedPackages(): Set<String> = withContext(dispatchers.io) {
+        queryInstalledApplications(context.packageManager)
             .mapTo(mutableSetOf()) { it.packageName }
     }
 
@@ -485,10 +490,10 @@ class ConfigRepository @Inject constructor(
      * 导出所有「有意义」的 App 配置：即已启用、开启自动重置、存在禁用字段，或存在任意非空字段的应用。
      * 返回包名到配置的映射，供备份使用。
      */
-    suspend fun exportConfigs(): Map<String, AppConfig> = withContext(Dispatchers.IO) {
+    suspend fun exportConfigs(): Map<String, AppConfig> = withContext(dispatchers.io) {
         val pm = context.packageManager
         val pkgs = runCatching {
-            pm.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
+            queryInstalledApplications(pm).map { it.packageName }
         }.getOrDefault(emptyList()).filter { it != context.packageName }
 
         pkgs.mapNotNull { pkg ->
@@ -502,7 +507,7 @@ class ConfigRepository @Inject constructor(
     }
 
     /** 导出全部模版详情（供备份使用）。 */
-    suspend fun exportTemplates(): List<TemplateDetail> = withContext(Dispatchers.IO) {
+    suspend fun exportTemplates(): List<TemplateDetail> = withContext(dispatchers.io) {
         readTemplateIds().map { id -> readTemplateDetailInternal(id) }
     }
 
@@ -558,7 +563,7 @@ class ConfigRepository @Inject constructor(
     }
 
     private suspend fun write(pkg: String, block: () -> Unit) {
-        withContext(Dispatchers.IO) {
+        withContext(dispatchers.io) {
             writeMutex.withLock { block() }
         }
         notifyChanged(pkg)
@@ -568,7 +573,7 @@ class ConfigRepository @Inject constructor(
         changedPrefs: List<String>,
         block: () -> Unit,
     ) {
-        withContext(Dispatchers.IO) {
+        withContext(dispatchers.io) {
             writeMutex.withLock { block() }
         }
         changedPrefs.forEach { notifyChanged(it) }
@@ -635,14 +640,14 @@ class ConfigRepository @Inject constructor(
         invalidations
             .onSubscription { emit(setOf(TEMPLATES_PREFS)) }
             .mapNotNull { changed -> if (TEMPLATES_PREFS in changed) readTemplates() else null }
-            .flowOn(Dispatchers.IO)
+            .flowOn(dispatchers.io)
 
-    suspend fun getTemplates(): List<Template> = withContext(Dispatchers.IO) { readTemplates() }
+    suspend fun getTemplates(): List<Template> = withContext(dispatchers.io) { readTemplates() }
 
     suspend fun getTemplateDetail(id: String): TemplateDetail =
-        withContext(Dispatchers.IO) { readTemplateDetailInternal(id) }
+        withContext(dispatchers.io) { readTemplateDetailInternal(id) }
 
-    suspend fun createTemplate(name: String): String = withContext(Dispatchers.IO) {
+    suspend fun createTemplate(name: String): String = withContext(dispatchers.io) {
         val id = UUID.randomUUID().toString()
         writeTemplates(listOf(TEMPLATES_PREFS)) {
             context.prefs(templatePrefs(id)).edit { putString(TEMPLATE_NAME_KEY, name) }
@@ -705,7 +710,7 @@ class ConfigRepository @Inject constructor(
                     null
                 }
             }
-            .flowOn(Dispatchers.IO)
+            .flowOn(dispatchers.io)
     }
 
     suspend fun deleteTemplates(ids: List<String>) {

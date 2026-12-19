@@ -9,7 +9,7 @@ import killua.dev.arsenal.core.mvvm.UiIntent
 import killua.dev.arsenal.core.mvvm.UiState
 import killua.dev.arsenal.navigation.Navigator
 import killua.dev.confundo.data.ConfigRepository
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -41,6 +41,7 @@ sealed interface CopySourceEffect : UiEffect
 
 @HiltViewModel
 class CopySourceViewModel @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     private val repository: ConfigRepository,
     private val navigator: Navigator,
     @param:ApplicationContext private val context: Context,
@@ -62,7 +63,7 @@ class CopySourceViewModel @Inject constructor(
         if (currentState.targetPkg == targetPkg && currentState.sources.isNotEmpty()) return
         setState { copy(phase = HomePhase.Loading, targetPkg = targetPkg) }
 
-        val sources = withContext(Dispatchers.IO) {
+        val sources = withContext(dispatchers.io) {
             val pm = context.packageManager
             repository.packagesWithFieldData(targetPkg).map { pkg ->
                 AppListItem(

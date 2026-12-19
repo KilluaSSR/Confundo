@@ -12,7 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import killua.dev.arsenal.data.settings.SettingsStore
 import killua.dev.confundo.ui.pages.home.FieldKeys
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -23,6 +23,7 @@ import javax.inject.Singleton
 
 @Singleton
 class BackupRepository @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     @param:ApplicationContext private val context: Context,
     private val configRepository: ConfigRepository,
     private val settingsStore: SettingsStore,
@@ -94,7 +95,7 @@ class BackupRepository @Inject constructor(
     // ---------------------------------------------------------------------
 
     /** 将备份写入指定 Uri（由调用方通过 SAF 选择）。 */
-    suspend fun exportTo(uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun exportTo(uri: Uri) = withContext(dispatchers.io) {
         val json = buildBackupJson()
         val resolver = context.contentResolver
         val out = resolver.openOutputStream(uri, "wt")
@@ -156,7 +157,7 @@ class BackupRepository @Inject constructor(
     // ---------------------------------------------------------------------
 
     /** 从指定 Uri 读取并恢复备份。已卸载的应用会被跳过。 */
-    suspend fun restoreFrom(uri: Uri): RestoreSummary = withContext(Dispatchers.IO) {
+    suspend fun restoreFrom(uri: Uri): RestoreSummary = withContext(dispatchers.io) {
         val raw = context.contentResolver.openInputStream(uri)
             ?.use { it.readBytes().toString(Charsets.UTF_8) }
             ?: throw IOException("无法读取备份文件")

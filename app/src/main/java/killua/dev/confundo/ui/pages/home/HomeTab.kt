@@ -1,22 +1,13 @@
 package killua.dev.confundo.ui.pages.home
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
@@ -28,21 +19,13 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FloatingToolbarDefaults.vibrantFloatingToolbarColors
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.ToggleFloatingActionButtonDefaults
-import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -71,7 +54,9 @@ import killua.dev.arsenal.material.components.application.AppFilterChip
 import killua.dev.arsenal.material.components.application.AppFilterChipsRow
 import killua.dev.arsenal.material.components.application.AppPill
 import killua.dev.arsenal.material.components.application.ArsenalSearchBar
+import killua.dev.arsenal.material.components.application.ArsenalSelectionToolbar
 import killua.dev.arsenal.material.components.application.SearchExpansionMode
+import killua.dev.arsenal.material.components.application.SelectionBackHandler
 import killua.dev.arsenal.material.components.application.appListItems
 import killua.dev.arsenal.material.components.fabmenu.ArsenalFabMenu
 import killua.dev.arsenal.material.components.fabmenu.FabMenuItemSpec
@@ -93,10 +78,9 @@ fun HomeTab() {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val overlay = LocalOverlayController.current
     val scope = rememberCoroutineScope()
-    val selecting = state.selectedPkgs.isNotEmpty()
+    val selecting = state.selection.active
 
-    LaunchedEffect(Unit) { viewModel.dispatch(HomeIntent.Load) }
-    BackHandler(selecting) { viewModel.dispatch(HomeIntent.ClearSelection) }
+    SelectionBackHandler(state.selection.count) { viewModel.dispatch(HomeIntent.ClearSelection) }
 
     val search = rememberTextFieldState(state.searchQuery)
     val searching = search.text.isNotEmpty() || state.searchQuery.isNotEmpty()
@@ -217,7 +201,7 @@ fun HomeTab() {
                                         key = { it.packageName },
                                         packageName = { it.packageName },
                                         label = { it.appName },
-                                        selected = { it.packageName in state.selectedPkgs },
+                                        selected = { it.packageName in state.selection },
                                         onClick = { app ->
                                             viewModel.dispatch(
                                                 if (selecting) {
@@ -243,80 +227,71 @@ fun HomeTab() {
                 }
             }
 
-            AnimatedVisibility(
-                visible = selecting,
-                enter = slideInVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessLow,
-                    )
-                ) { it } + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-                exit = slideOutVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium,
-                    )
-                ) { it } + fadeOut(spring(stiffness = Spring.StiffnessMedium)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding(),
-            ) {
-                SelectionToolbar(
-                    selectedCount = state.selectedPkgs.size,
-                    allSelected = state.allVisibleSelected,
-                    onExit = { viewModel.dispatch(HomeIntent.ClearSelection) },
-                    onToggleSelectAll = { viewModel.dispatch(HomeIntent.ToggleSelectAllVisible) },
-                    onOpenBatchActions = {
-                        overlay?.bottomSheet { dismiss ->
-                            BatchActionsSheet(
-                                selectedCount = state.selectedPkgs.size,
-                                onJavaOn = {
-                                    dismiss()
-                                    viewModel.dispatch(HomeIntent.BatchSetEnabled(true))
-                                },
-                                onJavaOff = {
-                                    dismiss()
-                                    viewModel.dispatch(HomeIntent.BatchSetEnabled(false))
-                                },
-                                onNativeOn = {
-                                    dismiss()
-                                    viewModel.dispatch(HomeIntent.BatchSetNativeHook(true))
-                                },
-                                onNativeOff = {
-                                    dismiss()
-                                    viewModel.dispatch(HomeIntent.BatchSetNativeHook(false))
-                                },
-                                onResetOn = {
-                                    dismiss()
-                                    viewModel.dispatch(HomeIntent.BatchSetAutoReset(true))
-                                },
-                                onResetOff = {
-                                    dismiss()
-                                    viewModel.dispatch(HomeIntent.BatchSetAutoReset(false))
-                                },
-                                onApplyTemplate = {
-                                    scope.launch {
-                                        val loaded = viewModel.loadTemplates()
-                                        if (loaded.isNotEmpty()) {
-                                            overlay?.bottomSheet(
-                                                transition = BottomSheetTransition.Stack,
-                                            ) { pickerDismiss ->
-                                                TemplatePickerSheet(
-                                                    templates = loaded,
-                                                    onPick = { templateId ->
-                                                        pickerDismiss()
-                                                        viewModel.dispatch(HomeIntent.ApplyTemplate(templateId))
-                                                    },
-                                                )
-                                            }
+            ArsenalSelectionToolbar(
+                selectedCount = state.selection.count,
+                allSelected = state.allVisibleSelected,
+                countLabel = { stringResource(R.string.toolbar_selected_count, it) },
+                exitLabel = stringResource(R.string.toolbar_deselect_all),
+                selectAllLabel = stringResource(R.string.toolbar_select_all),
+                actionLabel = stringResource(R.string.toolbar_batch_actions),
+                exitIcon = Icons.Filled.Close,
+                selectIcon = Icons.Filled.SelectAll,
+                deselectIcon = Icons.Filled.Deselect,
+                usePrimaryContainer = true,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                onExit = { viewModel.dispatch(HomeIntent.ClearSelection) },
+                onToggleSelectAll = { viewModel.dispatch(HomeIntent.ToggleSelectAllVisible) },
+                onAction = {
+                    overlay?.bottomSheet { dismiss ->
+                        BatchActionsSheet(
+                            selectedCount = state.selection.count,
+                            onJavaOn = {
+                                dismiss()
+                                viewModel.dispatch(HomeIntent.BatchSetEnabled(true))
+                            },
+                            onJavaOff = {
+                                dismiss()
+                                viewModel.dispatch(HomeIntent.BatchSetEnabled(false))
+                            },
+                            onNativeOn = {
+                                dismiss()
+                                viewModel.dispatch(HomeIntent.BatchSetNativeHook(true))
+                            },
+                            onNativeOff = {
+                                dismiss()
+                                viewModel.dispatch(HomeIntent.BatchSetNativeHook(false))
+                            },
+                            onResetOn = {
+                                dismiss()
+                                viewModel.dispatch(HomeIntent.BatchSetAutoReset(true))
+                            },
+                            onResetOff = {
+                                dismiss()
+                                viewModel.dispatch(HomeIntent.BatchSetAutoReset(false))
+                            },
+                            onApplyTemplate = {
+                                scope.launch {
+                                    val loaded = viewModel.loadTemplates()
+                                    if (loaded.isNotEmpty()) {
+                                        overlay?.bottomSheet(
+                                            transition = BottomSheetTransition.Stack,
+                                        ) { pickerDismiss ->
+                                            TemplatePickerSheet(
+                                                templates = loaded,
+                                                onPick = { templateId ->
+                                                    pickerDismiss()
+                                                    viewModel.dispatch(HomeIntent.ApplyTemplate(templateId))
+                                                },
+                                            )
                                         }
                                     }
-                                },
-                            )
-                        }
-                    },
-                )
-            }
+                                }
+                            },
+                        )
+                    }
+                },
+            )
         }
     }
 }
@@ -397,68 +372,4 @@ private fun sortLabelRes(order: AppSortOrder): Int = when (order) {
     AppSortOrder.NameAsc -> R.string.sort_name_asc
     AppSortOrder.NameDesc -> R.string.sort_name_desc
     AppSortOrder.EnabledFirst -> R.string.sort_enabled_first
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun SelectionToolbar(
-    selectedCount: Int,
-    allSelected: Boolean,
-    onExit: () -> Unit,
-    onToggleSelectAll: () -> Unit,
-    onOpenBatchActions: () -> Unit,
-) {
-    HorizontalFloatingToolbar(
-        modifier = Modifier.padding(bottom = 16.dp),
-        expanded = true,
-        colors = vibrantFloatingToolbarColors(),
-        content = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .wrapContentWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                FilledIconButton(
-                    onClick = onExit,
-                    shapes = IconButtonDefaults.shapes(),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = contentColorFor(MaterialTheme.colorScheme.surfaceContainerHighest),
-                    ),
-                ) {
-                    Icon(Icons.Filled.Close, stringResource(R.string.toolbar_deselect_all))
-                }
-                FilledIconButton(
-                    onClick = onToggleSelectAll,
-                    shapes = IconButtonDefaults.shapes(),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = contentColorFor(MaterialTheme.colorScheme.primaryContainer),
-                    ),
-                ) {
-                    Icon(
-                        if (allSelected) Icons.Filled.Deselect else Icons.Filled.SelectAll,
-                        stringResource(R.string.toolbar_select_all),
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.toolbar_selected_count, selectedCount),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                FilledTonalButton(
-                    onClick = onOpenBatchActions,
-                    shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = contentColorFor(MaterialTheme.colorScheme.tertiaryContainer),
-                    ),
-                ) {
-                    Text(stringResource(R.string.toolbar_batch_actions))
-                }
-            }
-        },
-    )
 }

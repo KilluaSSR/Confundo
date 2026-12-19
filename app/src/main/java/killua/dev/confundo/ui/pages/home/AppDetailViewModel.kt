@@ -17,7 +17,7 @@ import killua.dev.confundo.data.FieldCatalog
 import killua.dev.confundo.data.FieldState
 import killua.dev.confundo.data.InjectMode
 import killua.dev.confundo.data.SystemServerFields
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -71,6 +71,7 @@ sealed interface AppDetailEffect : UiEffect
 
 @HiltViewModel
 class AppDetailViewModel @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     private val repository: ConfigRepository,
     private val navigator: Navigator,
     private val overlay: OverlayController,
@@ -144,7 +145,7 @@ class AppDetailViewModel @Inject constructor(
         if (observing) return
         observing = true
 
-        val appName = withContext(Dispatchers.IO) {
+        val appName = withContext(dispatchers.io) {
             runCatching {
                 val pm = context.packageManager
                 pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
@@ -152,7 +153,7 @@ class AppDetailViewModel @Inject constructor(
         }
         setState { copy(phase = DetailPhase.Loading, packageName = pkg, appName = appName) }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(dispatchers.io) {
             repository.appConfigFlow(pkg).collect { cfg ->
                 setState {
                     copy(

@@ -20,7 +20,6 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -42,8 +41,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.text.SimpleDateFormat
-import java.util.Date
+import killua.dev.arsenal.core.format.formatEpochMillis
+import killua.dev.arsenal.core.result.onFailure
+import killua.dev.arsenal.core.result.onSuccess
+import killua.dev.arsenal.core.result.outcomeOf
 import javax.inject.Inject
 import killua.dev.arsenal.automation.TaskScheduler
 import killua.dev.arsenal.data.settings.SettingsStore
@@ -56,6 +57,7 @@ import killua.dev.arsenal.material.templates.scaffolds.ArsenalTabScaffold
 import killua.dev.arsenal.navigation.Navigator
 import killua.dev.arsenal.navigation.generated.GeneratedRoutes
 import killua.dev.arsenal.material.templates.scaffolds.plus
+import killua.dev.arsenal.material.templates.settings.AppearanceSettings
 import killua.dev.arsenal.material.templates.settings.ArsenalSettingsScreen
 import killua.dev.arsenal.material.templates.settings.ItemPosition
 import killua.dev.arsenal.material.templates.settings.SettingsAccent
@@ -71,7 +73,7 @@ import killua.dev.confundo.data.ConfundoSettings
 import killua.dev.confundo.data.DarkMode
 import killua.dev.confundo.ui.pages.home.FieldKeys
 import killua.dev.confundo.work.RefreshTask
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -256,10 +258,9 @@ class DarkModeEntry @Inject constructor(
     override val screen = SETTINGS_SCREEN
     override val group: String = context.getString(R.string.settings_appearance_title)
     override val order = 40
-    override fun model() = SettingsItemModel.Panel(
+    override fun model() = AppearanceSettings.themeMode(
         definition = ConfundoSettings.darkMode,
         title = context.getString(R.string.settings_dark_mode_title),
-        options = DarkMode.entries,
         optionLabel = { mode ->
             context.getString(
                 when (mode) {
@@ -270,7 +271,6 @@ class DarkModeEntry @Inject constructor(
             )
         },
         icon = Icons.Rounded.DarkMode,
-        accent = SettingsAccent.Primary,
     )
 }
 
@@ -281,17 +281,17 @@ class DynamicColorEntry @Inject constructor(
     override val screen = SETTINGS_SCREEN
     override val group: String = context.getString(R.string.settings_appearance_title)
     override val order = 41
-    override fun model() = SettingsItemModel.Switch(
+    override fun model() = AppearanceSettings.dynamicColor(
         definition = ConfundoSettings.dynamicColor,
         title = context.getString(R.string.settings_dynamic_color_title),
         description = context.getString(R.string.settings_dynamic_color_summary),
-        icon = Icons.Rounded.Wallpaper,
-        accent = SettingsAccent.Tertiary,
+        gate = null,
     )
 }
 
 @SpiImpl
 class ConfundoSettingsRenderer @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     private val configRepository: ConfigRepository,
     private val backupRepository: BackupRepository,
     private val taskScheduler: TaskScheduler,
@@ -332,7 +332,7 @@ class ConfundoSettingsRenderer @Inject constructor(
                 text = if (lastRunMillis > 0L) {
                     stringResource(
                         R.string.settings_last_run,
-                        SimpleDateFormat("yyyy-MM-dd HH:mm", locale).format(Date(lastRunMillis)),
+                        formatEpochMillis(lastRunMillis, "yyyy-MM-dd HH:mm", locale = locale),
                     )
                 } else {
                     stringResource(R.string.settings_last_run_never)
@@ -366,7 +366,7 @@ class ConfundoSettingsRenderer @Inject constructor(
                 dismissLabel = context.getString(R.string.dialog_cancel),
                 onConfirm = {
                     scope.launch {
-                        withContext(Dispatchers.IO) {
+                        withContext(dispatchers.io) {
                             configRepository.clearFieldForAll(fieldKey)
                         }
                         overlay.snackbar(context.getString(clearedMessageRes))
@@ -414,13 +414,23 @@ class ConfundoSettingsRenderer @Inject constructor(
         val scope = rememberCoroutineScope()
         var busy by remember { mutableStateOf(false) }
 
+        fun launchBackup(action: suspend () -> Unit) {
+            scope.launch {
+                busy = true
+                try {
+                    action()
+                } finally {
+                    busy = false
+                }
+            }
+        }
+
         val exportLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("application/json"),
         ) { uri ->
             if (uri != null) {
-                busy = true
-                scope.launch {
-                    runCatching { backupRepository.exportTo(uri) }
+                launchBackup {
+                    outcomeOf { backupRepository.exportTo(uri) }
                         .onSuccess {
                             overlay?.snackbar(
                                 context.getString(R.string.settings_backup_export_done),
@@ -434,7 +444,6 @@ class ConfundoSettingsRenderer @Inject constructor(
                                 ),
                             )
                         }
-                    busy = false
                 }
             }
         }
@@ -448,9 +457,8 @@ class ConfundoSettingsRenderer @Inject constructor(
                     confirmLabel = context.getString(R.string.dialog_confirm),
                     dismissLabel = context.getString(R.string.dialog_cancel),
                     onConfirm = {
-                        busy = true
-                        scope.launch {
-                            runCatching { backupRepository.restoreFrom(uri) }
+                        launchBackup {
+                            outcomeOf { backupRepository.restoreFrom(uri) }
                                 .onSuccess { summary ->
                                     overlay.snackbar(
                                         context.getString(
@@ -469,7 +477,6 @@ class ConfundoSettingsRenderer @Inject constructor(
                                         ),
                                     )
                                 }
-                            busy = false
                         }
                     },
                 )
@@ -485,8 +492,7 @@ class ConfundoSettingsRenderer @Inject constructor(
                 enabled = !busy,
                 shapes = ButtonDefaults.shapes(),
                 onClick = {
-                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
-                        .format(Date())
+                    val timestamp = formatEpochMillis(System.currentTimeMillis(), "yyyyMMdd_HHmmss")
                     exportLauncher.launch("Confundo_backup_$timestamp.json")
                 },
             ) {

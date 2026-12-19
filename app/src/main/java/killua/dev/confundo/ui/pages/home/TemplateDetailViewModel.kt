@@ -14,7 +14,7 @@ import killua.dev.confundo.R
 import killua.dev.confundo.data.ConfigRepository
 import killua.dev.confundo.data.FieldCatalog
 import killua.dev.confundo.data.FieldState
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -50,6 +50,7 @@ sealed interface TemplateDetailEffect : UiEffect
 
 @HiltViewModel
 class TemplateDetailViewModel @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     private val repository: ConfigRepository,
     private val navigator: Navigator,
     private val overlay: OverlayController,
@@ -99,7 +100,7 @@ class TemplateDetailViewModel @Inject constructor(
 
     private fun observe(id: String) {
         observeJob?.cancel()
-        observeJob = viewModelScope.launch(Dispatchers.IO) {
+        observeJob = viewModelScope.launch(dispatchers.io) {
             repository.templateDetailFlow(id).collect { detail ->
                 setState {
                     copy(

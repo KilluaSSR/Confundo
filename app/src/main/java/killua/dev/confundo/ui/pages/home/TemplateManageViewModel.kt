@@ -13,7 +13,7 @@ import killua.dev.arsenal.navigation.Navigator
 import killua.dev.arsenal.navigation.generated.GeneratedRoutes
 import killua.dev.confundo.R
 import killua.dev.confundo.data.ConfigRepository
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -40,6 +40,7 @@ sealed interface TemplateManageEffect : UiEffect
 
 @HiltViewModel
 class TemplateManageViewModel @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     private val repository: ConfigRepository,
     private val navigator: Navigator,
     private val overlay: OverlayController,
@@ -66,7 +67,7 @@ class TemplateManageViewModel @Inject constructor(
     private fun observe() {
         if (observing) return
         observing = true
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(dispatchers.io) {
             repository.templatesFlow().collect { templates ->
                 setState {
                     copy(

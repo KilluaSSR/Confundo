@@ -1,7 +1,7 @@
 package killua.dev.confundo.work
 
 import android.content.Context
-import android.content.pm.PackageManager
+import killua.dev.arsenal.utils.packages.queryInstalledApplications
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -17,13 +17,14 @@ import killua.dev.arsenal.data.settings.SettingsStore
 import killua.dev.confundo.data.ConfigRepository
 import killua.dev.confundo.data.ConfundoSettings
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class RefreshTask @Inject constructor(
+    private val dispatchers: DispatcherProvider,
     @param:ApplicationContext private val context: Context,
     private val configRepository: ConfigRepository,
     private val settingsStore: SettingsStore,
@@ -32,10 +33,10 @@ class RefreshTask @Inject constructor(
     override val name: String = NAME
 
     override suspend fun execute(params: TaskParams, reporter: ProgressReporter): TaskResult =
-        withContext(Dispatchers.IO) {
+        withContext(dispatchers.io) {
             try {
                 val pm = context.packageManager
-                val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                val packages = queryInstalledApplications(pm)
                     .map { it.packageName }
                     .filter { it != context.packageName }
 

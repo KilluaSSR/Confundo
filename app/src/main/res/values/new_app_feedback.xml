@@ -1,0 +1,5 @@
+<resources>
+    <string name="new_app_failure">未能为 %1$s 自动配置伪装</string>
+    <string name="new_app_retry">重试</string>
+    <string name="new_app_retry_unavailable">无法重试，请确认 %1$s 仍已安装且可见</string>
+</resources>

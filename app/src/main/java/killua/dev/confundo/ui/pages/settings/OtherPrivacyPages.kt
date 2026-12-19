@@ -1,8 +1,6 @@
 package killua.dev.confundo.ui.pages.settings
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -41,6 +39,9 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import killua.dev.arsenal.appmanager.AppListState
+import killua.dev.arsenal.appmanager.SelectionState
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import killua.dev.arsenal.core.mvvm.BaseViewModel
 import killua.dev.arsenal.core.mvvm.UiEffect
 import killua.dev.arsenal.core.mvvm.UiIntent
@@ -66,12 +67,15 @@ import killua.dev.confundo.data.ConfundoSettings
 import killua.dev.confundo.data.PrivacyFeature
 import killua.dev.confundo.ui.pages.home.AppListItem
 import killua.dev.confundo.ui.pages.home.AppSelectScaffold
+import killua.dev.confundo.ui.pages.home.ConfundoAppCatalog
+import killua.dev.confundo.ui.pages.home.FilterApps
 import killua.dev.confundo.ui.pages.home.HomePhase
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal const val OTHER_PRIVACY_SCREEN = "other_privacy"
 
@@ -358,18 +362,10 @@ class AudioStateExceptionsEntry @Inject constructor(
 data class PrivacyExceptionsUiState(
     val phase: HomePhase = HomePhase.Loading,
     val feature: PrivacyFeature = PrivacyFeature.ALBUM_METADATA,
-    val apps: List<AppListItem> = emptyList(),
+    val appList: AppListState<AppListItem> = AppListState(),
     val searchQuery: String = "",
 ) : UiState {
-    val visibleApps: List<AppListItem>
-        get() {
-            val q = searchQuery.trim()
-            if (q.isEmpty()) return apps
-            return apps.filter {
-                it.appName.contains(q, ignoreCase = true) ||
-                    it.packageName.contains(q, ignoreCase = true)
-            }
-        }
+    internal val filter get() = FilterApps(searchQuery)
 }
 
 sealed interface PrivacyExceptionsIntent : UiIntent {
@@ -386,7 +382,8 @@ sealed interface PrivacyExceptionsEffect : UiEffect
 class PrivacyExceptionsViewModel @Inject constructor(
     private val repository: ConfigRepository,
     private val navigator: Navigator,
-    @param:ApplicationContext private val context: Context,
+    private val catalog: ConfundoAppCatalog,
+    private val dispatchers: DispatcherProvider,
 ) : BaseViewModel<PrivacyExceptionsUiState, PrivacyExceptionsIntent, PrivacyExceptionsEffect>(
     PrivacyExceptionsUiState(),
 ) {
@@ -405,17 +402,24 @@ class PrivacyExceptionsViewModel @Inject constructor(
     }
 
     private fun observeFeature(feature: PrivacyFeature) {
-        if (observeJob != null && currentState.feature == feature) return
+        if (observeJob?.isActive == true && currentState.feature == feature) return
         observeJob?.cancel()
         setState { copy(phase = HomePhase.Loading, feature = feature) }
         observeJob = viewModelScope.launch {
-            repository.privacyExceptionsFlow(feature).collectLatest { pkgs ->
-                val items = withContext(Dispatchers.IO) {
-                    val pm = context.packageManager
-                    pkgs.map { pkg -> pm.toAppListItem(pkg) }
-                        .sortedBy { it.appName.lowercase() }
+            val apps = combine(catalog.apps, repository.privacyExceptionsFlow(feature)) { installed, existing ->
+                val byPackage = installed.associateBy { it.packageName }
+                // Uninstalled exceptions must remain removable and regain their label on reinstall.
+                existing.map { pkg -> byPackage[pkg] ?: AppListItem(pkg, pkg, false, false) }
+            }
+            combine(apps, uiState.map { it.filter }.distinctUntilChanged()) { items, filter ->
+                filter to filter(items)
+            }.flowOn(dispatchers.default).collect { (filter, list) ->
+                setState {
+                    if (this.filter != filter) this else copy(
+                        phase = HomePhase.Ready,
+                        appList = list,
+                    )
                 }
-                setState { copy(phase = HomePhase.Ready, apps = items) }
             }
         }
     }
@@ -435,9 +439,9 @@ fun PrivacyExceptionsPage(backStackEntry: NavBackStackEntry) {
         phase = state.phase,
         searchQuery = state.searchQuery,
         onSearchQueryChange = { viewModel.dispatch(PrivacyExceptionsIntent.SetSearchQuery(it)) },
-        items = state.visibleApps,
+        items = state.appList.visibleApps,
         emptyTitle = stringResource(
-            if (state.apps.isEmpty()) R.string.privacy_exceptions_empty else R.string.search_empty,
+            if (state.appList.apps.isEmpty()) R.string.privacy_exceptions_empty else R.string.search_empty,
         ),
         onBack = { viewModel.dispatch(PrivacyExceptionsIntent.Back) },
         onItemClick = {},
@@ -470,23 +474,12 @@ fun PrivacyExceptionsPage(backStackEntry: NavBackStackEntry) {
 data class PrivacyAppPickerUiState(
     val phase: HomePhase = HomePhase.Loading,
     val feature: PrivacyFeature = PrivacyFeature.ALBUM_METADATA,
-    val apps: List<AppListItem> = emptyList(),
+    val appList: AppListState<AppListItem> = AppListState(),
     val showSystemApps: Boolean = false,
     val searchQuery: String = "",
-    val selectedPkgs: Set<String> = emptySet(),
+    val selection: SelectionState<String> = SelectionState(),
 ) : UiState {
-    val visibleApps: List<AppListItem>
-        get() {
-            val q = searchQuery.trim()
-            return apps.asSequence()
-                .filter { !it.isSystemApp || showSystemApps }
-                .filter {
-                    q.isEmpty() ||
-                        it.appName.contains(q, ignoreCase = true) ||
-                        it.packageName.contains(q, ignoreCase = true)
-                }
-                .toList()
-        }
+    internal val filter get() = FilterApps(searchQuery, showSystemApps)
 }
 
 sealed interface PrivacyAppPickerIntent : UiIntent {
@@ -504,46 +497,49 @@ sealed interface PrivacyAppPickerEffect : UiEffect
 class PrivacyAppPickerViewModel @Inject constructor(
     private val repository: ConfigRepository,
     private val navigator: Navigator,
-    @param:ApplicationContext private val context: Context,
+    private val catalog: ConfundoAppCatalog,
+    private val dispatchers: DispatcherProvider,
 ) : BaseViewModel<PrivacyAppPickerUiState, PrivacyAppPickerIntent, PrivacyAppPickerEffect>(
     PrivacyAppPickerUiState(),
 ) {
+    private var observeJob: Job? = null
+
     override suspend fun handleIntent(intent: PrivacyAppPickerIntent) {
         when (intent) {
-            is PrivacyAppPickerIntent.Load -> load(PrivacyFeature.fromId(intent.featureId))
+            is PrivacyAppPickerIntent.Load -> observeFeature(PrivacyFeature.fromId(intent.featureId))
             is PrivacyAppPickerIntent.SetSearchQuery -> setState { copy(searchQuery = intent.query) }
             PrivacyAppPickerIntent.ToggleSystemApps -> setState { copy(showSystemApps = !showSystemApps) }
             is PrivacyAppPickerIntent.ToggleSelect -> setState {
-                copy(
-                    selectedPkgs = if (intent.pkg in selectedPkgs) {
-                        selectedPkgs - intent.pkg
-                    } else {
-                        selectedPkgs + intent.pkg
-                    },
-                )
+                copy(selection = selection.toggle(intent.pkg))
             }
             PrivacyAppPickerIntent.Confirm -> {
-                repository.addPrivacyExceptions(currentState.feature, currentState.selectedPkgs)
+                repository.addPrivacyExceptions(currentState.feature, currentState.selection.snapshot())
                 navigator.navigateUp()
             }
             PrivacyAppPickerIntent.Back -> navigator.navigateUp()
         }
     }
 
-    private suspend fun load(feature: PrivacyFeature) {
-        if (currentState.feature == feature && currentState.apps.isNotEmpty()) return
-        setState { copy(phase = HomePhase.Loading, feature = feature) }
-        val candidates = withContext(Dispatchers.IO) {
-            val existing = repository.getPrivacyExceptions(feature)
-            val pm = context.packageManager
-            pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                .asSequence()
-                .filter { it.packageName != context.packageName && it.packageName !in existing }
-                .map { info -> pm.toAppListItem(info) }
-                .sortedBy { it.appName.lowercase() }
-                .toList()
+    private fun observeFeature(feature: PrivacyFeature) {
+        if (observeJob?.isActive == true && currentState.feature == feature) return
+        observeJob?.cancel()
+        setState { copy(phase = HomePhase.Loading, feature = feature, selection = selection.clear()) }
+        observeJob = viewModelScope.launch {
+            val apps = combine(catalog.apps, repository.privacyExceptionsFlow(feature)) { installed, existing ->
+                installed.filterNot { it.packageName in existing }
+            }
+            combine(apps, uiState.map { it.filter }.distinctUntilChanged()) { items, filter ->
+                filter to filter(items)
+            }.flowOn(dispatchers.default).collect { (filter, list) ->
+                setState {
+                    if (this.filter != filter) this else copy(
+                        phase = HomePhase.Ready,
+                        appList = list,
+                        selection = list.reconcile(selection, appList) { it.packageName },
+                    )
+                }
+            }
         }
-        setState { copy(phase = HomePhase.Ready, apps = candidates) }
     }
 }
 
@@ -561,12 +557,12 @@ fun PrivacyAppPickerPage(backStackEntry: NavBackStackEntry) {
         phase = state.phase,
         searchQuery = state.searchQuery,
         onSearchQueryChange = { viewModel.dispatch(PrivacyAppPickerIntent.SetSearchQuery(it)) },
-        items = state.visibleApps,
+        items = state.appList.visibleApps,
         emptyTitle = stringResource(
-            if (state.apps.isEmpty()) R.string.privacy_picker_empty else R.string.search_empty,
+            if (state.appList.apps.isEmpty()) R.string.privacy_picker_empty else R.string.search_empty,
         ),
         onBack = { viewModel.dispatch(PrivacyAppPickerIntent.Back) },
-        selected = { it.packageName in state.selectedPkgs },
+        selected = { it.packageName in state.selection },
         onItemClick = { viewModel.dispatch(PrivacyAppPickerIntent.ToggleSelect(it.packageName)) },
         actions = {
             SystemAppsFilterAction(
@@ -625,23 +621,5 @@ private fun SystemAppsFilterAction(
         )
     }
 }
-
-private fun PackageManager.toAppListItem(info: ApplicationInfo): AppListItem = AppListItem(
-    packageName = info.packageName,
-    appName = runCatching { getApplicationLabel(info).toString() }.getOrDefault(info.packageName),
-    isSystemApp = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
-        (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
-    isSpoofingEnabled = false,
-)
-
-private fun PackageManager.toAppListItem(pkg: String): AppListItem =
-    runCatching { toAppListItem(getApplicationInfo(pkg, 0)) }.getOrElse {
-        AppListItem(
-            packageName = pkg,
-            appName = pkg,
-            isSystemApp = false,
-            isSpoofingEnabled = false,
-        )
-    }
 
 // endregion

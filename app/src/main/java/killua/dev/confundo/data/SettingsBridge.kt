@@ -8,22 +8,22 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.work.ExistingPeriodicWorkPolicy
-import com.highcapable.yukihookapi.hook.factory.prefs
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.ElementsIntoSet
 import dagger.multibindings.IntoSet
 import killua.dev.arsenal.automation.TaskScheduler
+import killua.dev.arsenal.core.coroutine.DispatcherProvider
 import killua.dev.arsenal.data.settings.SettingBinding
+import killua.dev.arsenal.data.settings.SettingWriter
 import killua.dev.arsenal.data.settings.SettingsStore
 import killua.dev.arsenal.data.settings.bindSetting
 import killua.dev.confundo.ui.pages.home.FieldKeys
 import killua.dev.confundo.work.RefreshTask
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,94 +40,29 @@ object SettingsBindings {
             configRepository.setNativeHookEnabled(enabled)
         }
 
-    /** 阻止用户/系统应用读取相册 Metadata 开关 → SP（Hook 进程读取 confundo_global）。 */
+    /** 跨进程开关由仓库加锁写入 confundo_global，并统一通知 UI。 */
     @Provides
-    @IntoSet
-    fun blockAlbumMetadataUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockAlbumMetadataUser) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_ALBUM_METADATA_USER, enabled)
-        }
-
-    @Provides
-    @IntoSet
-    fun blockAlbumMetadataSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockAlbumMetadataSystem) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_ALBUM_METADATA_SYSTEM, enabled)
-        }
-
-    /** 阻止用户/系统应用读取重力传感器开关 → SP（Hook 进程读取 confundo_global）。 */
-    @Provides
-    @IntoSet
-    fun blockGravitySensorUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockGravitySensorUser) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_GRAVITY_SENSOR_USER, enabled)
-        }
-
-    @Provides
-    @IntoSet
-    fun blockGravitySensorSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockGravitySensorSystem) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_GRAVITY_SENSOR_SYSTEM, enabled)
-        }
-
-    /** 阻止用户/系统应用读取地磁传感器开关 → SP（Hook 进程读取 confundo_global）。 */
-    @Provides
-    @IntoSet
-    fun blockMagneticSensorUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockMagneticSensorUser) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_MAGNETIC_SENSOR_USER, enabled)
-        }
-
-    @Provides
-    @IntoSet
-    fun blockMagneticSensorSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockMagneticSensorSystem) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_MAGNETIC_SENSOR_SYSTEM, enabled)
-        }
-
-    @Provides
-    @IntoSet
-    fun blockLightSensorUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockLightSensorUser) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_LIGHT_SENSOR_USER, enabled)
-        }
-
-    @Provides
-    @IntoSet
-    fun blockLightSensorSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockLightSensorSystem) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_LIGHT_SENSOR_SYSTEM, enabled)
-        }
-
-    @Provides
-    @IntoSet
-    fun blockAudioStateUserBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockAudioStateUser) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_AUDIO_STATE_USER, enabled)
-        }
-
-    @Provides
-    @IntoSet
-    fun blockAudioStateSystemBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.blockAudioStateSystem) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.BLOCK_AUDIO_STATE_SYSTEM, enabled)
-        }
-
-    /** 开机激活时间开关 → SP（关闭时全应用该字段强制 Disabled，Hook 进程与 UI 同步生效）。 */
-    @Provides
-    @IntoSet
-    fun randomizeActivationTimeBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.randomizeActivationTime) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.RANDOMIZE_ACTIVATION_TIME, enabled)
-        }
-
-    /** 开机时间开关 → SP（关闭时全应用该字段强制 Disabled，Hook 进程与 UI 同步生效）。 */
-    @Provides
-    @IntoSet
-    fun randomizeBootTimeBridge(configRepository: ConfigRepository): SettingBinding<*> =
-        bindSetting(ConfundoSettings.randomizeBootTime) { enabled ->
-            configRepository.syncGlobalTimeSetting(FieldKeys.RANDOMIZE_BOOT_TIME, enabled)
-        }
+    @ElementsIntoSet
+    fun globalSwitches(
+        configRepository: ConfigRepository,
+        dispatchers: DispatcherProvider,
+    ): Set<SettingBinding<*>> = SettingWriter<Boolean>(
+        dispatchers,
+        write = configRepository::syncGlobalTimeSetting,
+    ).bindAll(
+        ConfundoSettings.blockAlbumMetadataUser to FieldKeys.BLOCK_ALBUM_METADATA_USER,
+        ConfundoSettings.blockAlbumMetadataSystem to FieldKeys.BLOCK_ALBUM_METADATA_SYSTEM,
+        ConfundoSettings.blockGravitySensorUser to FieldKeys.BLOCK_GRAVITY_SENSOR_USER,
+        ConfundoSettings.blockGravitySensorSystem to FieldKeys.BLOCK_GRAVITY_SENSOR_SYSTEM,
+        ConfundoSettings.blockMagneticSensorUser to FieldKeys.BLOCK_MAGNETIC_SENSOR_USER,
+        ConfundoSettings.blockMagneticSensorSystem to FieldKeys.BLOCK_MAGNETIC_SENSOR_SYSTEM,
+        ConfundoSettings.blockLightSensorUser to FieldKeys.BLOCK_LIGHT_SENSOR_USER,
+        ConfundoSettings.blockLightSensorSystem to FieldKeys.BLOCK_LIGHT_SENSOR_SYSTEM,
+        ConfundoSettings.blockAudioStateUser to FieldKeys.BLOCK_AUDIO_STATE_USER,
+        ConfundoSettings.blockAudioStateSystem to FieldKeys.BLOCK_AUDIO_STATE_SYSTEM,
+        ConfundoSettings.randomizeActivationTime to FieldKeys.RANDOMIZE_ACTIVATION_TIME,
+        ConfundoSettings.randomizeBootTime to FieldKeys.RANDOMIZE_BOOT_TIME,
+    )
 
     /** 自动重置开关 → 调度/取消周期任务（启动时也会应用一次当前值）。 */
     @Provides
