@@ -1,14 +1,19 @@
 #include <jni.h>
 #include <android/log.h>
 #include <dirent.h>
+#include <dlfcn.h>
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <link.h>
 #include <net/if.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <sys/utsname.h>
 #include <time.h>
@@ -1491,9 +1496,294 @@ std::string JStringToStd(JNIEnv* env, jstring s) {
     return result;
 }
 
+using MmapFn = void* (*)(void*, size_t, int, int, int, off_t);
+MmapFn g_orig_sh_mmap = nullptr;
+
+// 使用 raw syscall 读取 /proc/self/maps，避免在 open/read/close 已被 hook 后递归重入。
+bool ParseMapsLineRange(const char* line, size_t len, uintptr_t* start_out, uintptr_t* end_out) {
+    uintptr_t s = 0, e = 0;
+    size_t i = 0;
+    auto parse_hex = [&](uintptr_t* out) -> bool {
+        size_t digits = 0;
+        uintptr_t val = 0;
+        while (i < len) {
+            char c = line[i];
+            uintptr_t d;
+            if (c >= '0' && c <= '9') d = static_cast<uintptr_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') d = static_cast<uintptr_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') d = static_cast<uintptr_t>(c - 'A' + 10);
+            else break;
+            val = (val << 4) | d;
+            ++i;
+            ++digits;
+        }
+        if (digits == 0) return false;
+        *out = val;
+        return true;
+    };
+    if (!parse_hex(&s)) return false;
+    if (i >= len || line[i] != '-') return false;
+    ++i;
+    if (!parse_hex(&e)) return false;
+    if (i >= len || line[i] != ' ') return false;
+    *start_out = s;
+    *end_out = e;
+    return true;
+}
+
+void* TryMmapHoleInRange(MmapFn orig, uintptr_t hole_start, uintptr_t hole_end,
+                         uintptr_t min_addr, uintptr_t max_addr,
+                         size_t length, size_t page_size,
+                         int prot, int flags, int fd, off_t offset) {
+    uintptr_t lo = hole_start > min_addr ? hole_start : min_addr;
+    uintptr_t mask = page_size - 1;
+    if (lo > UINTPTR_MAX - mask) return MAP_FAILED;
+    lo = (lo + mask) & ~mask;
+    uintptr_t hi = hole_end < max_addr ? hole_end : max_addr;
+    if (lo >= hi || (hi - lo) < length) return MAP_FAILED;
+
+    void* p = orig(reinterpret_cast<void*>(lo), length, prot, flags, fd, offset);
+    if (p == MAP_FAILED) return MAP_FAILED;
+    uintptr_t got = reinterpret_cast<uintptr_t>(p);
+    if (got >= min_addr && got <= max_addr - length) {
+        return p;
+    }
+    munmap(p, length);
+    return MAP_FAILED;
+}
+
+void* ShadowhookMmapProxy(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
+    MmapFn orig = g_orig_sh_mmap != nullptr ? g_orig_sh_mmap : mmap;
+    if (addr == nullptr ||
+        (flags & MAP_FIXED) != 0 ||
+        (flags & MAP_ANONYMOUS) == 0 ||
+        fd != -1 || offset != 0 || length == 0) {
+        return orig(addr, length, prot, flags, fd, offset);
+    }
+
+    const long ps_raw = sysconf(_SC_PAGESIZE);
+    const size_t page_size = ps_raw > 0 ? static_cast<size_t>(ps_raw) : 4096;
+    const size_t aligned_len = (length + page_size - 1) & ~(page_size - 1);
+    const uintptr_t min_addr = reinterpret_cast<uintptr_t>(addr);
+#if defined(__aarch64__)
+    constexpr uintptr_t kMaxWindow = 0x10000000ULL;  // ±128MB (B/BL 完整跨度 256MB)
+#else
+    constexpr uintptr_t kMaxWindow = 0x04000000UL;   // ±32MB (ARM B 完整跨度 64MB)
+#endif
+    const uintptr_t max_addr =
+            (min_addr <= UINTPTR_MAX - kMaxWindow) ? (min_addr + kMaxWindow) : UINTPTR_MAX;
+
+    // 1. 先按原 hint 直接尝试一次，已命中窗口则无需读 maps
+    void* direct = orig(addr, length, prot, flags, fd, offset);
+    if (direct != MAP_FAILED) {
+        uintptr_t got = reinterpret_cast<uintptr_t>(direct);
+        if (got >= min_addr && got <= max_addr - aligned_len) {
+            return direct;
+        }
+        munmap(direct, length);
+    }
+
+    // 2. 用 raw syscall 顺序扫描 /proc/self/maps，按地址升序找第一个可落位的未映射空洞
+    //    仅保留每行前 64 字节解析 "start-end "，避免超长路径行被截断丢弃。
+    int mfd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/self/maps",
+                                       O_RDONLY | O_CLOEXEC, 0));
+    if (mfd >= 0) {
+        char buf[4096];
+        char line[64];
+        size_t line_len = 0;
+        uintptr_t prev_end = 0;
+        void* found = MAP_FAILED;
+
+        while (found == MAP_FAILED) {
+            ssize_t n = static_cast<ssize_t>(syscall(__NR_read, mfd, buf, sizeof(buf)));
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR) continue;
+                break;
+            }
+            for (ssize_t i = 0; i < n; ++i) {
+                char c = buf[i];
+                if (c == '\n') {
+                    if (line_len > 0) {
+                        uintptr_t vma_start = 0, vma_end = 0;
+                        if (ParseMapsLineRange(line, line_len, &vma_start, &vma_end)) {
+                            if (vma_start > prev_end && vma_start > min_addr) {
+                                found = TryMmapHoleInRange(orig, prev_end, vma_start,
+                                                           min_addr, max_addr,
+                                                           aligned_len, page_size,
+                                                           prot, flags, fd, offset);
+                                if (found != MAP_FAILED) break;
+                            }
+                            if (vma_end > prev_end) prev_end = vma_end;
+                            if (prev_end >= max_addr) break;
+                        }
+                    }
+                    line_len = 0;
+                } else if (line_len < sizeof(line)) {
+                    line[line_len++] = c;
+                }
+            }
+            if (prev_end >= max_addr) break;
+        }
+        syscall(__NR_close, mfd);
+
+        if (found == MAP_FAILED && prev_end < max_addr) {
+            found = TryMmapHoleInRange(orig, prev_end, max_addr,
+                                       min_addr, max_addr,
+                                       aligned_len, page_size,
+                                       prot, flags, fd, offset);
+        }
+        if (found != MAP_FAILED) {
+            return found;
+        }
+    }
+
+    return orig(addr, length, prot, flags, fd, offset);
+}
+
+bool PatchShadowhookMmapGot() {
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(&shadowhook_init), &info) == 0 ||
+        info.dli_fbase == nullptr) {
+        LOGW("dladdr(shadowhook_init) failed");
+        return false;
+    }
+
+    auto base = reinterpret_cast<uintptr_t>(info.dli_fbase);
+    auto* ehdr = reinterpret_cast<const ElfW(Ehdr)*>(base);
+    if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0) {
+        LOGW("invalid ELF header for libshadowhook");
+        return false;
+    }
+
+    auto* phdrs = reinterpret_cast<const ElfW(Phdr)*>(base + ehdr->e_phoff);
+    uintptr_t load_bias = base;
+    for (ElfW(Half) i = 0; i < ehdr->e_phnum; ++i) {
+        if (phdrs[i].p_type == PT_LOAD) {
+            load_bias = base - phdrs[i].p_vaddr;
+            break;
+        }
+    }
+
+    const ElfW(Dyn)* dyn = nullptr;
+    uintptr_t relro_start = 0, relro_end = 0;
+    for (ElfW(Half) i = 0; i < ehdr->e_phnum; ++i) {
+        const auto& ph = phdrs[i];
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn = reinterpret_cast<const ElfW(Dyn)*>(load_bias + ph.p_vaddr);
+        } else if (ph.p_type == PT_GNU_RELRO) {
+            relro_start = load_bias + ph.p_vaddr;
+            relro_end = relro_start + ph.p_memsz;
+        }
+    }
+    if (dyn == nullptr) {
+        LOGW("PT_DYNAMIC not found in libshadowhook");
+        return false;
+    }
+
+    auto fix_ptr = [&](uintptr_t p) -> uintptr_t {
+        if (p == 0) return 0;
+        return p < load_bias ? (load_bias + p) : p;
+    };
+
+    const ElfW(Sym)* symtab = nullptr;
+    const char* strtab = nullptr;
+    uintptr_t jmprel = 0, pltrelsz = 0, pltrel = 0;
+    uintptr_t rela = 0, relasz = 0;
+    uintptr_t rel = 0, relsz = 0;
+
+    for (const ElfW(Dyn)* d = dyn; d->d_tag != DT_NULL; ++d) {
+        switch (d->d_tag) {
+            case DT_SYMTAB:   symtab = reinterpret_cast<const ElfW(Sym)*>(fix_ptr(d->d_un.d_ptr)); break;
+            case DT_STRTAB:   strtab = reinterpret_cast<const char*>(fix_ptr(d->d_un.d_ptr)); break;
+            case DT_JMPREL:   jmprel = fix_ptr(d->d_un.d_ptr); break;
+            case DT_PLTRELSZ: pltrelsz = d->d_un.d_val; break;
+            case DT_PLTREL:   pltrel = d->d_un.d_val; break;
+            case DT_RELA:     rela = fix_ptr(d->d_un.d_ptr); break;
+            case DT_RELASZ:   relasz = d->d_un.d_val; break;
+            case DT_REL:      rel = fix_ptr(d->d_un.d_ptr); break;
+            case DT_RELSZ:    relsz = d->d_un.d_val; break;
+            default: break;
+        }
+    }
+    if (symtab == nullptr || strtab == nullptr) {
+        LOGW("SYMTAB/STRTAB missing in libshadowhook");
+        return false;
+    }
+
+    const long ps_raw = sysconf(_SC_PAGESIZE);
+    const size_t page_size = ps_raw > 0 ? static_cast<size_t>(ps_raw) : 4096;
+    bool patched = false;
+
+    auto patch_slot = [&](uintptr_t r_offset, size_t sym_idx) -> bool {
+        if (sym_idx == 0) return false;
+        const char* name = strtab + symtab[sym_idx].st_name;
+        if (strcmp(name, "mmap") != 0) return false;
+
+        uintptr_t slot_addr = load_bias + r_offset;
+        uintptr_t page_addr = slot_addr & ~(page_size - 1);
+        if (mprotect(reinterpret_cast<void*>(page_addr), page_size, PROT_READ | PROT_WRITE) != 0) {
+            LOGW("mprotect RW failed for libshadowhook mmap GOT: errno=%d", errno);
+            return false;
+        }
+        auto* slot = reinterpret_cast<MmapFn*>(slot_addr);
+        if (g_orig_sh_mmap == nullptr) {
+            g_orig_sh_mmap = *slot;
+        }
+        *slot = &ShadowhookMmapProxy;
+        __builtin___clear_cache(reinterpret_cast<char*>(slot_addr),
+                                reinterpret_cast<char*>(slot_addr + sizeof(void*)));
+        if (relro_start != 0 && slot_addr >= relro_start && slot_addr < relro_end) {
+            mprotect(reinterpret_cast<void*>(page_addr), page_size, PROT_READ);
+        }
+        patched = true;
+        return true;
+    };
+
+    auto scan_rela = [&](uintptr_t tbl, size_t sz) {
+        if (tbl == 0 || sz == 0) return;
+        auto* entries = reinterpret_cast<const ElfW(Rela)*>(tbl);
+        size_t count = sz / sizeof(ElfW(Rela));
+        for (size_t i = 0; i < count; ++i) {
+#if defined(__LP64__)
+            size_t sym_idx = ELF64_R_SYM(entries[i].r_info);
+#else
+            size_t sym_idx = ELF32_R_SYM(entries[i].r_info);
+#endif
+            patch_slot(entries[i].r_offset, sym_idx);
+        }
+    };
+
+    auto scan_rel = [&](uintptr_t tbl, size_t sz) {
+        if (tbl == 0 || sz == 0) return;
+        auto* entries = reinterpret_cast<const ElfW(Rel)*>(tbl);
+        size_t count = sz / sizeof(ElfW(Rel));
+        for (size_t i = 0; i < count; ++i) {
+#if defined(__LP64__)
+            size_t sym_idx = ELF64_R_SYM(entries[i].r_info);
+#else
+            size_t sym_idx = ELF32_R_SYM(entries[i].r_info);
+#endif
+            patch_slot(entries[i].r_offset, sym_idx);
+        }
+    };
+
+    if (jmprel != 0 && pltrelsz != 0) {
+        if (pltrel == DT_RELA) scan_rela(jmprel, pltrelsz);
+        else if (pltrel == DT_REL) scan_rel(jmprel, pltrelsz);
+    }
+    if (!patched) {
+        scan_rela(rela, relasz);
+        scan_rel(rel, relsz);
+    }
+
+    LOGI("PatchShadowhookMmapGot %s (base=%p)", patched ? "OK" : "FAILED", info.dli_fbase);
+    return patched;
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* /*vm*/, void* /*reserved*/) {
+    PatchShadowhookMmapGot();
     shadowhook_init(SHADOWHOOK_MODE_SHARED, false);
     return JNI_VERSION_1_6;
 }
