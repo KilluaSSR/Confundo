@@ -70,6 +70,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
+import killua.dev.arsenal.core.transition.LocalSharedTransitionController
+import killua.dev.arsenal.core.transition.SharedElementKey
+import killua.dev.arsenal.core.transition.arsenalSharedTextBounds
 import killua.dev.arsenal.material.ArsenalTokens
 import killua.dev.arsenal.material.components.Highlight
 import killua.dev.arsenal.material.components.HighlightTone
@@ -128,9 +131,14 @@ fun AppDetailPage(backStackEntry: NavBackStackEntry) {
     var editingTitle by remember { mutableStateOf("") }
     var editingValue by remember { mutableStateOf("") }
 
+    val controller = LocalSharedTransitionController.current
+
     ArsenalDetailScaffold(
         backContentDescription = stringResource(R.string.cd_back),
         title = state.appName.ifEmpty { pkg },
+        titleModifier = Modifier.arsenalSharedTextBounds(
+            controller.keyFor(pkg, SharedElementKey.Part.Title),
+        ),
         onBack = { viewModel.dispatch(AppDetailIntent.Back) },
         actions = {
             IconButton(

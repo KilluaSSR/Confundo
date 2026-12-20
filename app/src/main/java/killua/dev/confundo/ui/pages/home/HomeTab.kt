@@ -214,6 +214,7 @@ fun HomeTab() {
                                         onLongClick = { app ->
                                             viewModel.dispatch(HomeIntent.ToggleSelect(app.packageName))
                                         },
+                                        sharedTransitionId = { it.packageName },
                                         trailing = { app ->
                                             if (app.isSpoofingEnabled) {
                                                 AppPill(text = stringResource(R.string.filter_enabled))
